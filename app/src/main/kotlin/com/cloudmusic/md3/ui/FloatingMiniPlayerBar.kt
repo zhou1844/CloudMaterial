@@ -41,10 +41,7 @@ import coil3.compose.AsyncImage
 import com.cloudmusic.md3.core.audio.PlayerController
 import com.cloudmusic.md3.core.designsystem.components.LiquidGlassSurface
 
-/**
- * Isolated MiniPlayerBar observing PlayerController directly so 200ms progress ticks
- * NEVER trigger recomposition of the root NavHost or scrolling pages!
- */
+/** 独立迷你播放栏，隔离进度刷新避免父级重组 */
 @Composable
 fun FloatingMiniPlayerBar(
     playerController: PlayerController,

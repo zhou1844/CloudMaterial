@@ -10,8 +10,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,9 +61,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,7 +97,7 @@ import com.cloudmusic.md3.core.model.LyricDocument
 import com.cloudmusic.md3.core.model.LyricLine
 import com.cloudmusic.md3.core.model.PlayMode
 
-@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun FullPlayerScreen(
     onDismiss: () -> Unit,
@@ -114,20 +116,20 @@ fun FullPlayerScreen(
     val commentState by viewModel.commentState.collectAsStateWithLifecycle()
     val floorState by viewModel.floorState.collectAsStateWithLifecycle()
     val artistAvatars by viewModel.artistAvatars.collectAsStateWithLifecycle()
-    val toastMsg by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val userCreatedPlaylists by viewModel.userCreatedPlaylists.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
 
     BackHandler(enabled = !isRoamMode, onBack = onDismiss)
 
     val palette = LocalAlbumPalette.current
-    val snackbarHostState = remember { SnackbarHostState() }
+    val haptic = LocalHapticFeedback.current
     val coverPlayScale by animateFloatAsState(
         targetValue = if (playerState.isPlaying) 1.0f else 0.90f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
         label = "coverPlayScale"
     )
 
-    // Same-screen cover <-> top-left persistent cover + lyrics toggle
+    // 封面与左上角持久封面+歌词切换状态及底部弹窗开关
     var showLyrics by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
@@ -135,16 +137,10 @@ fun FullPlayerScreen(
     var showEqSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showArtistPicker by remember { mutableStateOf(false) }
+    var showAddToPlaylistSheet by remember { mutableStateOf(false) }
 
     val track = playerState.currentTrack
     val isLiked = track != null && (likedIds.contains(track.id) || track.isLiked)
-
-    LaunchedEffect(toastMsg) {
-        if (!toastMsg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(toastMsg!!)
-            viewModel.consumeToast()
-        }
-    }
 
     Box(
         modifier = Modifier
@@ -171,7 +167,7 @@ fun FullPlayerScreen(
                     .padding(horizontal = 22.dp, vertical = 10.dp)
                     .padding(bottom = if (isRoamMode) 74.dp else 0.dp)
             ) {
-                // Top Bar (Dismiss or Roam Title + Quality Badge + Secondary Menu)
+                // 顶部操作栏（收起/漫游标题、音质徽章、更多菜单）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -226,8 +222,8 @@ fun FullPlayerScreen(
                     }
                 }
 
-                // Center Stage: SharedTransitionLayout morphing between Dominant Cover <-> Top-Left Persistent Cover + Lyrics
-                // Fix #5: Only tapping the album cover toggles lyrics (no accidental blank-space jumps!)
+                // 主舞台：大封面与左上角小封面+歌词共享元素切换
+                // 封面与歌词交互隔离，防止误触跳转歌词进度
                 SharedTransitionLayout(
                     modifier = Modifier
                         .weight(1f)
@@ -239,7 +235,7 @@ fun FullPlayerScreen(
                         label = "coverLyricsTransition"
                     ) { lyricsMode ->
                         if (!lyricsMode) {
-                            // Dominant Cover Mode — tapping cover or any blank space enters Lyrics cleanly without seeking
+                            // 大封面模式：点击封面或空白区域进入歌词
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -305,7 +301,7 @@ fun FullPlayerScreen(
                                 )
                             }
                         } else {
-                            // Top-Left Persistent Cover + Synchronized Lyrics Mode
+                            // 歌词模式：左上角持久小封面 + 同步逐字歌词
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Row(
                                     modifier = Modifier
@@ -399,10 +395,23 @@ fun FullPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { viewModel.toggleAccountLike() }) {
+                    // 单击喜欢/取消喜欢，长按添加到指定歌单
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = { viewModel.toggleAccountLike() },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showAddToPlaylistSheet = true
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "账户喜欢",
+                            contentDescription = "喜欢（长按添加到歌单）",
                             tint = if (isLiked) Color(0xFFFF4D6D) else Color.White
                         )
                     }
@@ -444,7 +453,7 @@ fun FullPlayerScreen(
 
                 Spacer(Modifier.height(6.dp))
 
-                // Primary Transport Controls: PlayMode(or FM Trash) / Prev / Play-Pause / Next / Queue
+                // 主播控栏（模式/不喜欢、上一曲、播放暂停、下一曲、队列）
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -489,16 +498,22 @@ fun FullPlayerScreen(
                 }
             }
         }
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-        )
     }
 
-    // Quality Picker Sheet
+    // 长按红心：添加到指定歌单弹窗
+    if (showAddToPlaylistSheet) {
+        ModalBottomSheet(onDismissRequest = { showAddToPlaylistSheet = false }) {
+            AddToPlaylistSheetContent(
+                playlists = userCreatedPlaylists,
+                onSelectPlaylist = { playlist ->
+                    showAddToPlaylistSheet = false
+                    viewModel.addCurrentTrackToPlaylist(playlist)
+                }
+            )
+        }
+    }
+
+    // 音质选择弹窗
     if (showQualitySheet) {
         ModalBottomSheet(onDismissRequest = { showQualitySheet = false }) {
             QualitySelectorSheet(
@@ -511,7 +526,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // Comments + In-App Posting Sheet (immune to accidental downward-swipe dismissal #6)
+    // 评论与楼层回复弹窗（防下滑误关）
     if (showCommentsSheet) {
         val commentSheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
@@ -567,7 +582,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // Multi-Artist Picker Sheet with real artist avatars (#2)
+    // 多歌手选择弹窗（展示真实头像）
     if (showArtistPicker && track != null) {
         val validArtists = remember(track) { track.artists.filter { it.id > 0L } }
         LaunchedEffect(validArtists) {
@@ -586,7 +601,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // Secondary Utility Menu (Artist Profile, Download Cover, Tune EQ, Download Song)
+    // 二级实用菜单（查看歌手、下载封面、音效、下载歌曲）
     if (showSecondaryMenuSheet) {
         ModalBottomSheet(onDismissRequest = { showSecondaryMenuSheet = false }) {
             SecondaryMenuSheetContent(
@@ -616,7 +631,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // 10-Band Equalizer & Presets Sheet
+    // 10 段均衡器与预设弹窗
     if (showEqSheet) {
         ModalBottomSheet(onDismissRequest = { showEqSheet = false }) {
             AudioEffectsSheetContent(
@@ -629,7 +644,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // Queue Sheet
+    // 播放队列弹窗
     if (showQueueSheet) {
         ModalBottomSheet(onDismissRequest = { showQueueSheet = false }) {
             QueueSheetContent(
@@ -733,7 +748,7 @@ private fun SynchronizedLyricsView(
                         .clickable(enabled = seekEnabled) { onSeekToLine(line.timeMs) }
                         .padding(vertical = 5.dp, horizontal = 6.dp)
                 ) {
-                    // Romanization / Cantonese pronunciation above main lyric line (like Apple Music / Kumone)
+                    // 罗马音/粤语注音显示在原词上方
                     if (showRomanized && !line.romanizedText.isNullOrBlank()) {
                         val romaAnnotated = remember(line.romanizedText, isCurrent, positionMs) {
                             buildProgressiveLineText(
@@ -756,7 +771,7 @@ private fun SynchronizedLyricsView(
                         Spacer(Modifier.height(3.dp))
                     }
 
-                    // Main lyric line with per-character karaoke illumination
+                    // 主歌词逐字变亮高亮
                     if (isCurrent) {
                         val karaokeText = buildVerbatimKaraokeText(
                             line = line,
@@ -779,7 +794,7 @@ private fun SynchronizedLyricsView(
                         )
                     }
 
-                    // Translation below main lyric line
+                    // 翻译显示在原词下方
                     if (showTranslated && !line.translatedText.isNullOrBlank()) {
                         Spacer(Modifier.height(3.dp))
                         Text(
@@ -795,9 +810,7 @@ private fun SynchronizedLyricsView(
     }
 }
 
-/**
- * Builds an AnnotatedString illuminating each character/word smoothly as [positionMs] passes through it.
- */
+/** 构建逐字扫光高亮的 AnnotatedString */
 private fun buildVerbatimKaraokeText(
     line: LyricLine,
     fallbackEndMs: Long,

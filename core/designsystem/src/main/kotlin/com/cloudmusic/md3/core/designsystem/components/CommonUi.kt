@@ -43,10 +43,7 @@ import coil3.request.crossfade
 import com.cloudmusic.md3.core.model.PlaylistSummary
 import com.cloudmusic.md3.core.model.Track
 
-/**
- * Returns a crisp NetEase CDN image URL at the requested square pixel resolution,
- * stripping any low-res thumbnail query params (e.g. `?param=140y140`) that APIs may return.
- */
+/** 生成指定像素的网易云 CDN 高清图链接（剥离低清缩略图参数） */
 fun sizedNcmImageUrl(url: String?, sizePx: Int): String? {
     val raw = url?.takeIf { it.isNotBlank() }?.replaceFirst("http://", "https://") ?: return null
     if (!raw.contains("music.126.net")) return raw
@@ -226,11 +223,7 @@ fun TrackRowItem(
     }
 }
 
-/**
- * Refined editorial PlaylistCoverCard:
- * - Only clips the square artwork (never clips the title text!)
- * - Adds floating translucent play-count badge + tactile spring bounce press
- */
+/** 歌单封面卡片：仅裁剪封面图并叠加播放量角标 */
 @Composable
 fun PlaylistCoverCard(
     playlist: PlaylistSummary,

@@ -16,11 +16,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Click/pop-free native Android 10-band EQ & audio effects controller.
- * Keeps DynamicsProcessing continuously active once attached and smoothly ramps band gains
- * between flat (0 dB) and target values to eliminate audible DSP toggle pops.
- */
+/** 无爆音原生 10 段均衡器与音效控制器（增益平滑过渡） */
 @Singleton
 class AudioEffectsController @Inject constructor() {
     private val log = CloudLogger.tagged("core:audio:fx")
@@ -62,7 +58,7 @@ class AudioEffectsController @Inject constructor() {
                 eq.setBand(idx, DynamicsProcessing.EqBand(true, freqHz.toFloat(), 0f))
             }
             dp.setPostEqAllChannelsTo(eq)
-            // Keep DSP enabled permanently at 0dB to avoid enable/disable PCM discontinuity pops
+            // 保持 DSP 常驻 0dB，避免开关瞬间产生爆音
             dp.enabled = true
             dynamicsProcessing = dp
             currentAppliedGains = FloatArray(bandCount) { 0f }

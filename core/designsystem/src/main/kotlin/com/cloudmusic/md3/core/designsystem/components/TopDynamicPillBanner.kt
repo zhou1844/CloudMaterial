@@ -66,9 +66,7 @@ data class DynamicPillEvent(
     val durationMs: Long = 2600L
 )
 
-/**
- * Process-wide lightweight publisher for Dynamic-Island-style top pill notifications.
- */
+/** 全局顶部灵动岛提示事件总线 */
 object DynamicIslandNotifier {
     private val _events = MutableSharedFlow<DynamicPillEvent>(extraBufferCapacity = 16)
     val events = _events.asSharedFlow()
@@ -90,9 +88,7 @@ object DynamicIslandNotifier {
     }
 }
 
-/**
- * Dynamic-Island-style top drop-down pill overlay rendered at root level above all screens.
- */
+// 全局顶部灵动岛提示浮层
 @Composable
 fun TopDynamicPillHost(
     modifier: Modifier = Modifier

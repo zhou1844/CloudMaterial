@@ -96,7 +96,7 @@ fun CloudMusicAppRoot(
         }
     }
 
-    // Pure Material Design 3 — zero Haze blur capture overhead
+    // 纯正 MD3 根容器
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -304,7 +304,7 @@ fun CloudMusicAppRoot(
                 )
             }
 
-            // Dynamic-Island-style top drop-down pill overlay above all screens & FullPlayer
+            // 全局顶部灵动岛提示浮层
             TopDynamicPillHost(modifier = Modifier.align(Alignment.TopCenter))
         }
     }

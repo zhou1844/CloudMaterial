@@ -12,7 +12,7 @@ class NcmCoreUnitTest {
     fun eapiEncryptProducesValidUpperHex() {
         val hex = NcmCrypto.encryptEapi("/api/test/path", """{"id":123}""")
         assertTrue(hex.isNotEmpty())
-        assertTrue(hex.length % 32 == 0) // AES-128 block = 16 bytes = 32 hex chars
+        assertTrue(hex.length % 32 == 0) // AES-128 块大小为 16 字节（32 位十六进制）
         assertTrue(hex.all { it in '0'..'9' || it in 'A'..'F' })
     }
 

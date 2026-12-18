@@ -32,14 +32,7 @@ import com.cloudmusic.md3.core.model.ChorusSegment
 import kotlin.math.PI
 import kotlin.math.sin
 
-/**
- * Shared Pure MD3 customizable music progress bar supporting 3 clean styles:
- * - "CAPSULE": Thick rounded MD3 capsule bar + elastic circle thumb
- * - "MINIMAL": Ultra-clean thin line + subtle dot thumb
- * - "EQUALIZER": Vertical spectrum bar progress track
- *
- * Chorus segments are highlighted along their full duration (`startMs..endMs`).
- */
+/** 可定制 MD3 进度条（经典胶囊 / 极简细线 / 律动柱状），支持高潮段高亮 */
 @Composable
 fun Md3MusicProgressBar(
     fraction: Float,
@@ -176,7 +169,7 @@ fun Md3MusicProgressBar(
                 }
 
                 else -> {
-                    // CAPSULE (MD3 classic thick rounded bar)
+                    // 经典胶囊轨道
                     val trackH = if (dragging) 8.dp.toPx() else 6.dp.toPx()
                     drawRoundRect(
                         color = inactiveColor,

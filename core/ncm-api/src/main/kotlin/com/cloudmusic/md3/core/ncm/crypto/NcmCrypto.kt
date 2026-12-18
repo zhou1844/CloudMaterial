@@ -5,10 +5,7 @@ import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Independent Kotlin implementation of NetEase Cloud Music EAPI request encryption.
- * Uses AES-128-ECB with PKCS5Padding over the signed payload digest.
- */
+/** 网易云 EAPI 请求加密实现（AES-128-ECB + MD5 签名） */
 object NcmCrypto {
     private const val EAPI_SECRET = "e82ckenh8dichen8"
     private const val DELIMITER = "-36cd479b6b5-"

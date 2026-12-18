@@ -89,9 +89,7 @@ class DownloadsViewModel @Inject constructor(
     }
 }
 
-/**
- * Clean local downloads list (#4: download settings moved exclusively into SettingsScreen).
- */
+/** 本地已下载歌曲列表页 */
 @Composable
 fun DownloadsScreen(
     onBack: () -> Unit,

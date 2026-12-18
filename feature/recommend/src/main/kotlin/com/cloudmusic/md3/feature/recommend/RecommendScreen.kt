@@ -100,7 +100,7 @@ fun RecommendScreen(
     val monthText = remember { SimpleDateFormat("MMM", Locale.US).format(Date()).uppercase() }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle ambient top glow
+        // 顶部柔和主题色晕染
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -151,7 +151,7 @@ fun RecommendScreen(
                 }
             }
 
-            // 2-Card Editorial Bento Hero Row (Daily Mix + Personal FM)
+            // 顶部双卡（每日推荐 + 私人漫游）
             item {
                 Row(
                     modifier = Modifier
@@ -282,7 +282,7 @@ fun RecommendScreen(
                 }
             }
 
-            // Personalized / Daily Recommend Songs
+            // 今日专属推荐单曲
             if (state.dailySongs.isNotEmpty()) {
                 item {
                     Spacer(Modifier.height(6.dp))
@@ -301,7 +301,7 @@ fun RecommendScreen(
                 }
             }
 
-            // Recommend Playlists Carousel
+            // 推荐歌单横向轮播
             val carouselPlaylists = if (state.recommendPlaylists.isNotEmpty()) {
                 state.recommendPlaylists
             } else {
@@ -324,7 +324,7 @@ fun RecommendScreen(
                 }
             }
 
-            // Public New Songs (works even before login so page is rich & playable!)
+            // 新歌速递（未登录亦可播放）
             if (state.newSongs.isNotEmpty()) {
                 item {
                     Spacer(Modifier.height(14.dp))
@@ -339,7 +339,7 @@ fun RecommendScreen(
                 }
             }
 
-            // Curated 2-Column Playlist Grid at bottom (eliminates empty space)
+            // 底部双列精选歌单
             val gridPlaylists = state.personalizedPlaylists.drop(if (state.recommendPlaylists.isEmpty()) 8 else 0)
             if (gridPlaylists.isNotEmpty()) {
                 item {
@@ -406,7 +406,7 @@ fun PlaylistDetailScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // GPU-light blurred cover backdrop (decoded at 120px so blur is 100x faster!)
+        // 低分辨率解码模糊头图（降低 GPU 开销）
         state.detail?.summary?.coverUrl?.takeIf { it.isNotBlank() }?.let { cover ->
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val tinyBlurRequest = remember(cover) {
@@ -471,7 +471,7 @@ fun PlaylistDetailScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    // Top-right Search & Filter triggers (#10)
+                    // 右上角歌单内搜索与筛选入口
                     IconButton(onClick = {
                         showSearchBar = !showSearchBar
                         if (!showSearchBar) viewModel.updateSearchQuery("")
@@ -632,7 +632,7 @@ fun PlaylistDetailScreen(
             }
         }
 
-        // Icon-only MD3 FloatingActionButton exclusively on Cloud Disk screen
+        // 网盘页专属无字上传悬浮球
         if (state.isCloudDisk) {
             FloatingActionButton(
                 onClick = {
@@ -683,7 +683,7 @@ fun PlaylistDetailScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // Step 1: Select Single Audio File
+                // 选择单首音频文件
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

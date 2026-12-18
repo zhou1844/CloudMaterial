@@ -24,10 +24,7 @@ class AccountApi(private val client: NcmHttpClient) {
     private val log = CloudLogger.tagged("ncm-api:account")
     private val cloudUploadMutex = Mutex()
 
-    /**
-     * Fetches full account profile by combining `/api/nuser/account/get` and `/api/v1/user/detail/{uid}`.
-     * Returns VIP status, level, follows, followers, total listened songs, avatar, and signature.
-     */
+    /** 拉取完整账户资料（VIP、等级、关注、粉丝、听歌数与头像） */
     suspend fun fetchFullUserProfile(): UserProfile? {
         val accountRoot = client.postEapi("/api/nuser/account/get")
         val profileObj = accountRoot.obj("profile") ?: return null
@@ -49,7 +46,7 @@ class AccountApi(private val client: NcmHttpClient) {
         }
 
         val listenSongs = detailRoot?.int("listenSongs") ?: 0
-        // Only use real duration if returned by server; never fabricate duration from listenSongs!
+        // 仅使用服务端真实听歌时长，不虚构估算
         val realListenSeconds = detailRoot?.long("listenTime")
             ?: detailProfile.long("listenTime")
             ?: 0L
@@ -78,7 +75,7 @@ class AccountApi(private val client: NcmHttpClient) {
         return profile
     }
 
-    /** Fetches any user's public profile by UID (for viewing other users' profiles). */
+    /** 按 UID 拉取用户公开主页资料 */
     suspend fun fetchUserProfileById(userId: Long): UserProfile? {
         val detailRoot = client.postEapi("/api/v1/user/detail/$userId")
         val p = detailRoot.obj("profile") ?: return null
@@ -108,7 +105,7 @@ class AccountApi(private val client: NcmHttpClient) {
         )
     }
 
-    /** Fetches artist info and hot tracks with fallback endpoints so no artist page is blank. */
+    /** 拉取歌手详情与热门单曲（含多端点兜底） */
     suspend fun fetchArtistDetail(artistId: Long): com.cloudmusic.md3.core.model.ArtistDetail {
         val primaryRoot = runCatching { client.postEapi("/api/v1/artist/$artistId") }.getOrNull()
         val artistObj = primaryRoot?.obj("artist")
@@ -166,7 +163,7 @@ class AccountApi(private val client: NcmHttpClient) {
         )
     }
 
-    /** Fetches an artist's albums list (#7). */
+    /** 拉取歌手专辑列表 */
     suspend fun fetchArtistAlbums(artistId: Long, limit: Int = 50, offset: Int = 0): List<com.cloudmusic.md3.core.model.AlbumRef> {
         val root = client.postEapi(
             apiPath = "/api/artist/albums/$artistId",
@@ -181,7 +178,7 @@ class AccountApi(private val client: NcmHttpClient) {
         }.orEmpty()
     }
 
-    /** Fetches album metadata and full tracklist (#7). */
+    /** 拉取专辑详情与曲目列表 */
     suspend fun fetchAlbumDetail(albumId: Long): com.cloudmusic.md3.core.model.AlbumDetail {
         val root = client.postEapi("/api/v1/album/$albumId")
         val albumObj = root.obj("album")
@@ -217,7 +214,7 @@ class AccountApi(private val client: NcmHttpClient) {
         }
     }
 
-    /** Fetches all liked track IDs for the account. */
+    /** 拉取账户喜欢歌曲 ID 集合 */
     suspend fun fetchLikedTrackIds(userId: Long): Set<Long> {
         val root = client.postEapi(
             apiPath = "/api/song/like/get",
@@ -226,7 +223,7 @@ class AccountApi(private val client: NcmHttpClient) {
         return root.arr("ids")?.mapNotNull { it.jsonPrimitive.longOrNull }?.toSet().orEmpty()
     }
 
-    /** Account-level like or unlike a song. */
+    /** 账户级喜欢/取消喜欢歌曲 */
     suspend fun setTrackLiked(trackId: Long, like: Boolean) {
         client.postEapi(
             apiPath = "/api/song/like",
@@ -240,7 +237,21 @@ class AccountApi(private val client: NcmHttpClient) {
         log.i("Account like updated: trackId=$trackId like=$like")
     }
 
-    /** Fetches user's NetEase Music Cloud Drive songs & quota. */
+    /** 添加指定歌曲到用户自建歌单 */
+    suspend fun addTrackToPlaylist(playlistId: Long, trackId: Long) {
+        client.postEapi(
+            apiPath = "/api/playlist/manipulate/tracks",
+            params = mapOf(
+                "op" to JsonPrimitive("add"),
+                "pid" to JsonPrimitive(playlistId),
+                "trackIds" to JsonPrimitive("[$trackId]"),
+                "imme" to JsonPrimitive("true")
+            )
+        )
+        log.i("Track added to playlist: pid=$playlistId trackId=$trackId")
+    }
+
+    /** 拉取音乐网盘曲库与容量信息 */
     suspend fun fetchCloudDisk(limit: Int = 200, offset: Int = 0): CloudDiskSummary {
         val root = client.postEapi(
             apiPath = "/api/v1/cloud/get",
@@ -275,16 +286,7 @@ class AccountApi(private val client: NcmHttpClient) {
         val lyricUploaded: Boolean
     )
 
-    /**
-     * Compliant single-track upload to NetEase Cloud Drive (strictly serialized via Mutex).
-     * Follows the official PC client protocol:
-     * 1. `/api/cloud/upload/check` (MD5 fast-pass check)
-     * 2. `/api/nos/token/alloc` (allocate NOS bucket, objectKey & token)
-     * 3. Official LBS lookup + binary upload to NOS (`$host/$bucket/$encodedKey`)
-     * 4. `/api/upload/cloud/info/v2` (register metadata)
-     * 5. `/api/cloud/pub/v2` (publish to private cloud)
-     * 6. Optional `/api/cloud/lyric/update` (bind `.lrc` lyrics when provided)
-     */
+    /** 合规单曲网盘上传（互斥锁串行 + 可选绑定歌词） */
     suspend fun uploadSingleCloudTrack(
         fileBytes: ByteArray,
         fileName: String,
@@ -428,16 +430,17 @@ class AccountApi(private val client: NcmHttpClient) {
             if (!trimmedLrc.isNullOrEmpty() && publishedId > 0L) {
                 onStatus("正在绑定歌词至云盘歌曲...")
                 lyricBound = runCatching {
-                    client.postEapi(
+                    val lrcResp = client.postEapi(
                         apiPath = "/api/cloud/lyric/update",
                         params = mapOf(
                             "songId" to JsonPrimitive(publishedId),
                             "lrc" to JsonPrimitive(trimmedLrc)
-                        )
+                        ),
+                        checkBusinessCode = false
                     )
-                    true
+                    (lrcResp.int("code") ?: 0) == 200
                 }.getOrElse { err ->
-                    log.w("Cloud lyric bind skipped/failed for song=$publishedId: ${err.message}")
+                    log.w("Cloud lyric bind skipped for song=$publishedId: ${err.message}")
                     false
                 }
             }

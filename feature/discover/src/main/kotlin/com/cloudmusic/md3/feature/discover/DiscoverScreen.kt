@@ -88,7 +88,7 @@ fun DiscoverScreen(
                 }
             }
 
-            // Editorial compact frosted chart pills (replaces garish flat color blocks!)
+            // 紧凑横向榜单卡片
             if (state.topLists.isNotEmpty()) {
                 item {
                     SectionHeader(title = "音乐风向榜")

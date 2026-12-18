@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.charset.Charset
 import javax.inject.Inject
 
 data class RecommendUiState(
@@ -109,6 +111,7 @@ enum class PlaylistSortMode(val label: String) {
 
 data class CloudUploadDraft(
     val audioUri: Uri? = null,
+    val stagedAudioPath: String? = null,
     val audioFileName: String = "",
     val audioSizeBytes: Long = 0L,
     val title: String = "",
@@ -252,13 +255,24 @@ class PlaylistDetailViewModel @Inject constructor(
                         fileSize = c.getLong(1).coerceAtLeast(0L)
                     }
                 }
+                // 立即暂存音频到缓存目录，防止后续切出选择歌词时临时 URI 权限失效
+                val ext = displayName.substringAfterLast('.', "mp3").lowercase().ifBlank { "mp3" }
+                val stagedFile = File(appContext.cacheDir, "cloud_upload_staging.$ext")
+                val stagedOk = runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        stagedFile.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    stagedFile.exists() && stagedFile.length() > 0L
+                }.getOrDefault(false)
+                if (stagedOk && fileSize <= 0L) fileSize = stagedFile.length()
+
                 var title = displayName.substringBeforeLast('.')
                 var artist = ""
                 var album = ""
                 var bitrateKbps = 320
                 runCatching {
                     val mmr = MediaMetadataRetriever()
-                    mmr.setDataSource(appContext, uri)
+                    if (stagedOk) mmr.setDataSource(stagedFile.absolutePath) else mmr.setDataSource(appContext, uri)
                     mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                         ?.takeIf { it.isNotBlank() }?.let { title = it }
                     mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
@@ -271,6 +285,7 @@ class PlaylistDetailViewModel @Inject constructor(
                 }
                 _uiState.value.uploadDraft.copy(
                     audioUri = uri,
+                    stagedAudioPath = if (stagedOk) stagedFile.absolutePath else null,
                     audioFileName = displayName,
                     audioSizeBytes = fileSize,
                     title = title,
@@ -292,15 +307,41 @@ class PlaylistDetailViewModel @Inject constructor(
                         c.getString(0)?.takeIf { it.isNotBlank() }?.let { displayName = it }
                     }
                 }
-                val text = appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                    it.readText()
-                }.orEmpty()
+                val rawBytes = runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }.getOrNull() ?: ByteArray(0)
+                val text = decodeLyricBytes(rawBytes)
                 displayName to text
             }
             if (content.isNotBlank()) {
                 _uiState.update {
                     it.copy(uploadDraft = it.uploadDraft.copy(lyricFileName = name, lyricContent = content))
                 }
+            } else {
+                DynamicIslandNotifier.post(
+                    title = "歌词文件无法读取或为空",
+                    subtitle = name,
+                    type = DynamicPillType.ERROR
+                )
+            }
+        }
+    }
+
+    /** 自动识别 UTF-8 / UTF-16 / GBK 歌词文件编码 */
+    private fun decodeLyricBytes(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        return when {
+            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            else -> {
+                val utf8 = String(bytes, Charsets.UTF_8)
+                if (utf8.contains('\uFFFD')) {
+                    runCatching { String(bytes, Charset.forName("GB18030")) }.getOrDefault(utf8)
+                } else utf8
             }
         }
     }
@@ -330,11 +371,16 @@ class PlaylistDetailViewModel @Inject constructor(
                 durationMs = 3000L
             )
             runCatching {
+                val stagedFile = draft.stagedAudioPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
                 val bytes = withContext(Dispatchers.IO) {
-                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("无法读取所选音频文件")
+                    if (stagedFile != null) {
+                        stagedFile.readBytes()
+                    } else {
+                        appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IllegalStateException("无法读取所选音频文件，请重新选择")
+                    }
                 }
-                ncmClient.account.uploadSingleCloudTrack(
+                val result = ncmClient.account.uploadSingleCloudTrack(
                     fileBytes = bytes,
                     fileName = draft.audioFileName,
                     songTitle = songTitle,
@@ -343,11 +389,24 @@ class PlaylistDetailViewModel @Inject constructor(
                     bitrateKbps = draft.bitrateKbps,
                     lyricText = draft.lyricContent
                 )
+                // 同步在本地保存附带歌词，保证播放该云盘歌曲时 100% 可显示
+                val lrcRaw = draft.lyricContent?.trim()
+                if (!lrcRaw.isNullOrEmpty() && result.songId > 0L) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = File(appContext.filesDir, "cloud_lyrics").apply { mkdirs() }
+                            File(dir, "${result.songId}.lrc").writeText(lrcRaw, Charsets.UTF_8)
+                        }
+                    }
+                }
+                runCatching { stagedFile?.delete() }
+                result
             }.onSuccess { result ->
                 _uiState.update { it.copy(isUploadingCloud = false, uploadDraft = CloudUploadDraft()) }
+                val hasLrc = !draft.lyricContent.isNullOrBlank()
                 val suffix = buildString {
                     if (result.fastPassed) append(" · 极速秒传")
-                    if (result.lyricUploaded) append(" · 已绑定歌词")
+                    if (result.lyricUploaded || hasLrc) append(" · 已关联歌词")
                 }
                 DynamicIslandNotifier.post(
                     title = "云盘上传成功$suffix",

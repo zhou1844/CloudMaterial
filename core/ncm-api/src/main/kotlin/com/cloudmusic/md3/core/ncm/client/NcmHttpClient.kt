@@ -19,10 +19,7 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
-/**
- * Direct NetEase Cloud Music EAPI/Web HTTP transport layer.
- * Zero third-party servers: encrypts locally via [NcmCrypto] and talks directly to official endpoints.
- */
+/** 网易云 EAPI 直连传输层（本地加密，无第三方中转） */
 class NcmHttpClient(
     val sessionStore: SessionStore,
     private val okHttpClient: OkHttpClient = defaultOkHttpClient()
@@ -36,13 +33,7 @@ class NcmHttpClient(
         coerceInputValues = true
     }
 
-    /**
-     * Executes an encrypted `/eapi/...` POST request against `interface.music.163.com`.
-     *
-     * @param apiPath Internal API path starting with `/api/...`, e.g. `/api/v3/discovery/recommend/songs`
-     * @param params Business payload fields
-     * @param checkBusinessCode When true, throws [NcmException] if `code != 200`
-     */
+    /** 发送加密 EAPI POST 请求并校验业务状态码 */
     suspend fun postEapi(
         apiPath: String,
         params: Map<String, JsonElement> = emptyMap(),

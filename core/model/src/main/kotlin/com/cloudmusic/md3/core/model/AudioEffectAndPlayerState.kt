@@ -19,7 +19,7 @@ enum class PlayMode(val label: String) {
 data class EqPreset(
     val id: String,
     val name: String,
-    /** 10-band gain values in dB (-12.0f .. +12.0f) for 31,62,125,250,500,1k,2k,4k,8k,16k Hz */
+    /** 10 段均衡器增益值（-12dB ~ +12dB） */
     val bandGainsDb: List<Float>,
     val bassBoostLevel: Float = 0f,
     val virtualizerLevel: Float = 0f,

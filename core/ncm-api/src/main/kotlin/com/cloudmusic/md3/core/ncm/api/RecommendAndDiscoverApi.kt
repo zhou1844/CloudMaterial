@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 class RecommendAndDiscoverApi(private val client: NcmHttpClient) {
 
-    /** Daily personalized recommended songs (requires login). */
+    /** 每日推荐单曲（需登录） */
     suspend fun fetchDailyRecommendSongs(): List<Track> {
         val root = client.postEapi("/api/v3/discovery/recommend/songs")
         val data = root.obj("data") ?: return emptyList()
@@ -16,14 +16,14 @@ class RecommendAndDiscoverApi(private val client: NcmHttpClient) {
         return songs.mapNotNull { (it as? JsonObject)?.let { o -> JsonParsers.parseTrack(o) } }
     }
 
-    /** Personalized recommended playlists (requires login). */
+    /** 专属推荐歌单（需登录） */
     suspend fun fetchRecommendPlaylists(): List<PlaylistSummary> {
         val root = client.postEapi("/api/v1/discovery/recommend/resource")
         val arr = root.arr("recommend") ?: return emptyList()
         return arr.mapNotNull { (it as? JsonObject)?.let { o -> JsonParsers.parsePlaylistSummary(o) } }
     }
 
-    /** Public personalized playlists (works logged out too). */
+    /** 公共推荐歌单 */
     suspend fun fetchPersonalizedPlaylists(limit: Int = 24): List<PlaylistSummary> {
         val root = client.postEapi(
             apiPath = "/api/personalized/playlist",
@@ -33,7 +33,7 @@ class RecommendAndDiscoverApi(private val client: NcmHttpClient) {
         return arr.mapNotNull { (it as? JsonObject)?.let { o -> JsonParsers.parsePlaylistSummary(o) } }
     }
 
-    /** Public personalized new songs (works logged out too). */
+    /** 推荐新歌速递 */
     suspend fun fetchPersonalizedNewSongs(limit: Int = 12): List<Track> {
         val root = client.postEapi(
             apiPath = "/api/personalized/newsong",
@@ -71,7 +71,7 @@ class RecommendAndDiscoverApi(private val client: NcmHttpClient) {
         return arr.mapNotNull { (it as? JsonObject)?.let { o -> JsonParsers.parsePlaylistSummary(o) } }
     }
 
-    /** Official charts / toplists. */
+    /** 官方排行榜列表 */
     suspend fun fetchTopLists(): List<PlaylistSummary> {
         val root = client.postEapi("/api/toplist")
         val arr = root.arr("list") ?: return emptyList()

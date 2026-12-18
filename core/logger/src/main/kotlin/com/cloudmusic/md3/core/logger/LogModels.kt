@@ -36,9 +36,7 @@ data class LogEntry(
     }
 }
 
-/**
- * Redacts sensitive tokens, cookies, phone numbers and verification codes before logs leave memory.
- */
+/** 日志脱敏器：隐藏 Token、Cookie、手机号与验证码 */
 object LogSanitizer {
     private val patterns: List<Pair<Regex, String>> = listOf(
         Regex("""(MUSIC_U=)([^;\s"&]+)""", RegexOption.IGNORE_CASE) to "$1***REDACTED***",

@@ -123,7 +123,7 @@ fun ProfileScreen(
             }
         }
 
-        // Account Card
+        // 账户信息卡片
         item {
             if (profile == null) {
                 LoggedOutBanner(

@@ -24,10 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.cloudmusic.md3.core.designsystem.motion.LocalMotionConfig
 
-/**
- * Authentic borderless Google Material Design 3 Elevated Tonal Surface
- * (used for floating navigation pill and mini player bar — zero harsh borders!).
- */
+/** 无边框 MD3 悬浮容器（用于底栏与迷你歌栏） */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
@@ -47,10 +44,7 @@ fun LiquidGlassSurface(
     }
 }
 
-/**
- * Authentic borderless Google Material Design 3 Filled Tonal Card.
- * Relies purely on MD3 Tonal Surface Elevation (surfaceContainer / primaryContainer) with zero harsh outlines.
- */
+/** 无边框 MD3 吨位填充卡片 */
 @Composable
 fun FrostedCard(
     modifier: Modifier = Modifier,
@@ -72,9 +66,7 @@ fun FrostedCard(
     )
 }
 
-/**
- * GPU-only (graphicsLayer) Q-bouncy spring press animation: zero relayout cost, silky 120fps.
- */
+/** 基于 graphicsLayer 的弹性按压缩放修饰符 */
 fun Modifier.bounceClick(
     scaleDown: Float = 0.94f,
     onClick: () -> Unit
@@ -100,9 +92,7 @@ fun Modifier.bounceClick(
         )
 }
 
-/**
- * Subtle Material You tonal backdrop gradient for the immersive full-screen player.
- */
+/** 播放页沉浸式主题色渐变背景 */
 @Composable
 fun AmbientCoverBackground(
     primaryGlow: Color,

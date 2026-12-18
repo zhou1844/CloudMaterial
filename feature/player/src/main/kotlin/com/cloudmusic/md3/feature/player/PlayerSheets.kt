@@ -372,7 +372,7 @@ internal fun CommentsSheetContent(
             }
         }
 
-        // Bottom composer pill matching reference screenshot
+        // 底部评论输入条
         state.replyTarget?.let { target ->
             Row(
                 modifier = Modifier
@@ -893,6 +893,71 @@ internal fun QueueSheetContent(
                     isActive = idx == currentIndex,
                     onClick = { onSelectIndex(idx) }
                 )
+            }
+        }
+    }
+}
+
+/** 长按红心弹出：添加当前歌曲到自建歌单 */
+@Composable
+internal fun AddToPlaylistSheetContent(
+    playlists: List<com.cloudmusic.md3.core.model.PlaylistSummary>,
+    onSelectPlaylist: (com.cloudmusic.md3.core.model.PlaylistSummary) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.62f)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp)
+    ) {
+        Text(
+            text = "添加到歌单",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+        )
+        if (playlists.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 36.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "暂无可用的自建歌单（请先登录并同步账户）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                itemsIndexed(playlists, key = { _, p -> p.id }) { _, playlist ->
+                    ListItem(
+                        leadingContent = {
+                            AsyncImage(
+                                model = com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl(playlist.coverUrl, 160),
+                                contentDescription = playlist.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = playlist.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        supportingContent = { Text("${playlist.trackCount} 首歌曲") },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectPlaylist(playlist) }
+                    )
+                }
             }
         }
     }

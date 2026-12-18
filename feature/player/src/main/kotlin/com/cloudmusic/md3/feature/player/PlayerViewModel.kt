@@ -19,6 +19,7 @@ import com.cloudmusic.md3.core.model.CommentSortType
 import com.cloudmusic.md3.core.model.EqPreset
 import com.cloudmusic.md3.core.model.LyricDocument
 import com.cloudmusic.md3.core.model.PlayerState
+import com.cloudmusic.md3.core.model.PlaylistSummary
 import com.cloudmusic.md3.core.ncm.NcmClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -100,14 +101,20 @@ class PlayerViewModel @Inject constructor(
         else accountDao.observeLikedTrackIds(user.userId).map { it.toSet() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    /** 用户自建歌单列表（长按红心收藏至歌单使用） */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userCreatedPlaylists: StateFlow<List<PlaylistSummary>> = currentProfile.flatMapLatest { user ->
+        if (user == null) flowOf(emptyList())
+        else accountDao.observePlaylists(user.userId).map { entities ->
+            entities.map { it.toDomain() }.filter { !it.isSubscribed }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private val _commentState = MutableStateFlow(CommentSheetState())
     val commentState: StateFlow<CommentSheetState> = _commentState.asStateFlow()
 
     private val _floorState = MutableStateFlow(FloorRepliesState())
     val floorState: StateFlow<FloorRepliesState> = _floorState.asStateFlow()
-
-    private val _toastMessage = MutableStateFlow<String?>(null)
-    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     private val _artistAvatars = MutableStateFlow<Map<Long, String>>(emptyMap())
     val artistAvatars: StateFlow<Map<Long, String>> = _artistAvatars.asStateFlow()
@@ -129,15 +136,11 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun consumeToast() {
-        _toastMessage.value = null
-    }
-
     fun toggleAccountLike() {
         val track = playerState.value.currentTrack ?: return
         val user = currentProfile.value
         if (user == null || !ncmClient.isLoggedIn) {
-            _toastMessage.value = "请先在「我的」登录账号后使用喜欢功能"
+            DynamicIslandNotifier.post("请先登录账号", "登录后即可同步喜欢的音乐", DynamicPillType.ERROR)
             return
         }
         val currentlyLiked = likedTrackIds.value.contains(track.id) || track.isLiked
@@ -153,18 +156,47 @@ class PlayerViewModel @Inject constructor(
                     accountDao.removeLikedTrackId(user.userId, track.id)
                 }
             }.onSuccess {
-                _toastMessage.value = if (targetLike) "已添加到账户「我喜欢的音乐」" else "已取消喜欢"
+                DynamicIslandNotifier.post(
+                    title = if (targetLike) "已添加到我喜欢的音乐" else "已取消喜欢",
+                    subtitle = track.name,
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2000L
+                )
             }.onFailure { err ->
                 playerController.updateTrackLikedLocally(track.id, currentlyLiked)
-                _toastMessage.value = "同步喜欢失败：${err.message}"
+                DynamicIslandNotifier.post("同步喜欢失败", err.message, DynamicPillType.ERROR)
                 log.e("Account like failed", err)
+            }
+        }
+    }
+
+    /** 将当前播放歌曲添加到指定自建歌单 */
+    fun addCurrentTrackToPlaylist(playlist: PlaylistSummary) {
+        val track = playerState.value.currentTrack ?: return
+        if (!ncmClient.isLoggedIn) {
+            DynamicIslandNotifier.post("请先登录账号", "登录后可收藏歌曲到歌单", DynamicPillType.ERROR)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                ncmClient.account.addTrackToPlaylist(playlist.id, track.id)
+            }.onSuccess {
+                DynamicIslandNotifier.post(
+                    title = "已添加到歌单",
+                    subtitle = "${playlist.name} · ${track.name}",
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2400L
+                )
+            }.onFailure { err ->
+                log.e("Add track to playlist failed", err)
+                DynamicIslandNotifier.post("添加到歌单失败", err.message ?: "请重试", DynamicPillType.ERROR)
             }
         }
     }
 
     fun selectQuality(quality: AudioQuality) {
         playerController.setPreferredQuality(quality)
-        _toastMessage.value = "正在切换至 ${quality.label}"
+        DynamicIslandNotifier.post("切换音质", quality.label, DynamicPillType.SUCCESS, durationMs = 1800L)
     }
 
     fun downloadCurrentTrack(overrideQuality: AudioQuality? = null) {
@@ -264,7 +296,7 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** Infinite scroll pagination for comments (passes cursor for all sort modes). */
+    /** 评论触底游标分页加载 */
     fun loadMoreComments() {
         val track = playerState.value.currentTrack ?: return
         val cur = _commentState.value
@@ -319,7 +351,7 @@ class PlayerViewModel @Inject constructor(
             }.onFailure { err ->
                 log.w("Floor replies failed: ${err.message}")
                 _floorState.update { it.copy(isLoading = false) }
-                _toastMessage.value = "加载回复失败：${err.message}"
+                DynamicIslandNotifier.post("加载回复失败", err.message, DynamicPillType.ERROR)
             }
         }
     }
@@ -386,7 +418,7 @@ class PlayerViewModel @Inject constructor(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         if (!ncmClient.isLoggedIn) {
-            _toastMessage.value = "请先登录账号后再发表评论"
+            DynamicIslandNotifier.post("请先登录账号", "登录后即可发表评论", DynamicPillType.ERROR)
             return
         }
         val replyTarget = _commentState.value.replyTarget
@@ -408,10 +440,14 @@ class PlayerViewModel @Inject constructor(
                         comments = updatedList
                     )
                 }
-                _toastMessage.value = if (replyTarget != null) "回复已发表" else "评论发表成功"
+                DynamicIslandNotifier.post(
+                    title = if (replyTarget != null) "回复已发表" else "评论发表成功",
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2000L
+                )
             }.onFailure { err ->
                 _commentState.update { it.copy(isPosting = false) }
-                _toastMessage.value = "发表评论失败：${err.message}"
+                DynamicIslandNotifier.post("发表评论失败", err.message, DynamicPillType.ERROR)
                 log.e("Post comment failed", err)
             }
         }

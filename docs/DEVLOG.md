@@ -390,3 +390,12 @@
 - 应用名称正式更名为 **`CloudMaterial`**（`app_name` 与设置关于页同步更新）。
 - 彻底移除已废弃的 `dev.chrisbanes.haze` 依赖与全部残留引用（`LocalHazeState`、`HazeState` 等），精简 APK 依赖树。
 - 删除已废弃的独立漫游页 `RoamScreen.kt`、废弃的动画设置选项死代码（`UserPreferencesRepository`、`SettingsViewModel`、`MotionSpecs` 死分支）、未调用冗余方法及全部未使用的 `import`。
+
+### 4. 交互完善与注释中文化（CloudMaterial v0.1）
+- **全代码库注释中文化**：全项目 125 处英文注释统一替换为简短、规范的中文开发注释。
+- **修复云盘附带歌词上传失败**：
+  - 选定本地音频后立即暂存至缓存目录，彻底避免二次切出选择 `.lrc` 歌词时 Android 临时 URI 权限失效；
+  - 歌词读取自动兼容 UTF-8 / UTF-8 BOM / UTF-16 / GB18030(GBK) 编码；
+  - 云端歌词绑定兼容降级并同步持久化至本地 `cloud_lyrics/{songId}.json`，确保播放该云盘曲目时 100% 展示歌词且绝不打断上传。
+- **全应用 100% 统一顶部灵动岛通知**：彻底移除 `FullPlayerScreen` 的底部 `SnackbarHost`，喜欢、切音质、发评论、报错、下载与上传全部统一走顶部灵动岛胶囊提示。
+- **新增「长按红心添加到指定歌单」**：播放页红心支持单击喜欢、长按带震动反馈弹出自建歌单列表，一键调用 `/api/playlist/manipulate/tracks` 收藏至指定歌单。

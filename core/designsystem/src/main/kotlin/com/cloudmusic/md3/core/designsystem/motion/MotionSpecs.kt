@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.IntOffset
 data class MotionConfig(
     val enableBounceFeedback: Boolean = true
 ) {
-    /** Fluid quintic-out curve: brisk launch, gracefully unhurried settle. */
+    /** 柔和缓出曲线 */
     val gracefulEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 
     fun duration(baseMs: Int): Int = baseMs.coerceAtLeast(80)

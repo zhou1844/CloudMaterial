@@ -199,7 +199,7 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance & Custom Splash Image (#12)
+        // 外观、主题色与自定义开屏图
         item {
             FrostedCard(
                 modifier = Modifier
@@ -319,7 +319,7 @@ fun SettingsScreen(
             }
         }
 
-        // Progress Bar Style Picker with Live Interactive Preview (#4)
+        // 播放进度条样式选择（带实时预览）
         item {
             var previewFraction by remember { mutableFloatStateOf(0.42f) }
             var previewDragging by remember { mutableStateOf(false) }
@@ -346,7 +346,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
-                    // Live interactive preview box
+                    // 实时可拖动预览区
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -412,7 +412,7 @@ fun SettingsScreen(
             }
         }
 
-        // Audio Quality & Download Preferences
+        // 音质与下载设置
         item {
             FrostedCard(
                 modifier = Modifier
@@ -486,7 +486,7 @@ fun SettingsScreen(
             }
         }
 
-        // Storage, Debug & About
+        // 缓存清理、调试日志与关于
         item {
             FrostedCard(
                 modifier = Modifier

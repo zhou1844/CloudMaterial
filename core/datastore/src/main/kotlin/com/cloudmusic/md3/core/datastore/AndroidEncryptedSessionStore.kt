@@ -16,9 +16,7 @@ import javax.inject.Singleton
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
-/**
- * Android Keystore-backed [SessionStore] persisting NetEase cookies and stable device ID.
- */
+/** 基于 Android Keystore 加密的会话与设备 ID 存储 */
 @Singleton
 class AndroidEncryptedSessionStore @Inject constructor(
     @ApplicationContext private val context: Context

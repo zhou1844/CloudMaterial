@@ -11,10 +11,7 @@ import com.cloudmusic.md3.core.ncm.client.NcmHttpClient
 import com.cloudmusic.md3.core.ncm.client.SessionStore
 import okhttp3.OkHttpClient
 
-/**
- * Unified facade for the independent NetEase Cloud Music direct protocol engine.
- * Each business domain is isolated in its own API class for clean maintenance and testing.
- */
+/** 网易云直连协议统一门面，按业务域拆分子 API */
 class NcmClient(
     sessionStore: SessionStore,
     okHttpClient: OkHttpClient = NcmHttpClient.defaultOkHttpClient()

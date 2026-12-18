@@ -8,10 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.palette.graphics.Palette
 
-/**
- * Extracted color signature of the active album cover, driving both MD3 Dynamic Color
- * and the iOS 26 Liquid Glass ambient glow.
- */
+/** 封面提取配色方案，驱动全局 MD3 动态主题色 */
 data class AlbumPalette(
     val seed: Color = DefaultCloudRed,
     val primaryGlow: Color = Color(0xFFE53935),
@@ -46,9 +43,7 @@ data class AlbumPalette(
 
 object DynamicColorEngine {
 
-    /**
-     * Extracts an [AlbumPalette] from a decoded cover [Bitmap] off the main thread.
-     */
+    /** 在后台线程从封面位图提取主题配色 */
     fun extractFromBitmap(bitmap: Bitmap): AlbumPalette {
         val palette = Palette.from(bitmap).maximumColorCount(16).generate()
         val vibrant = palette.vibrantSwatch?.rgb?.let(::Color)
@@ -79,7 +74,7 @@ object DynamicColorEngine {
         val secondaryContainer = lerp(palette.seed, Color(0xFF282124), 0.62f)
         val onSecondaryContainer = lerp(palette.seed, Color.White, 0.88f)
 
-        // Authentic Google Material Design 3 Tonal Surface Ladder (clear contrast, zero borders needed)
+        // 标准 MD3 明度阶梯表面色
         val surface = lerp(palette.seed, Color(0xFF100E10), 0.93f)
         val surfaceContainerLowest = lerp(surface, Color.Black, 0.30f)
         val surfaceContainerLow = lerp(surface, lerp(palette.seed, Color.White, 0.45f), 0.08f)

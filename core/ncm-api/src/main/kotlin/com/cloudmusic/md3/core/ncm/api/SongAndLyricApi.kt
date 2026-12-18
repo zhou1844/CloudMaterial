@@ -18,7 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 class SongAndLyricApi(private val client: NcmHttpClient) {
     private val log = CloudLogger.tagged("ncm-api:song")
 
-    /** Fetches full playlist metadata and tracks (hydrating trackIds if needed). */
+    /** 拉取歌单详情并补全完整曲目 */
     suspend fun fetchPlaylistDetail(playlistId: Long): PlaylistDetail {
         val root = client.postEapi(
             apiPath = "/api/v6/playlist/detail",
@@ -49,7 +49,7 @@ class SongAndLyricApi(private val client: NcmHttpClient) {
         return PlaylistDetail(summary = summary, tracks = tracks, tags = tags)
     }
 
-    /** Hydrates song details in chunks of 400 IDs. */
+    /** 按 400 首分批补全歌曲详情 */
     suspend fun fetchTrackDetailsBatched(trackIds: List<Long>): List<Track> {
         if (trackIds.isEmpty()) return emptyList()
         val result = ArrayList<Track>(trackIds.size)
@@ -65,10 +65,7 @@ class SongAndLyricApi(private val client: NcmHttpClient) {
         return result
     }
 
-    /**
-     * Fetches playable audio stream URL for a track at the requested quality.
-     * Automatically falls back to lower qualities if the requested tier returns no URL.
-     */
+    /** 拉取指定音质播放链接（无音源时自动逐级降级） */
     suspend fun fetchPlaybackUrl(
         trackId: Long,
         preferredQuality: AudioQuality
@@ -140,7 +137,7 @@ class SongAndLyricApi(private val client: NcmHttpClient) {
         }
     }
 
-    /** Fetches and parses synchronized lyrics (verbatim YRC + LRC) with translation & romanization. */
+    /** 拉取并解析逐字/逐行歌词、翻译与罗马音 */
     suspend fun fetchLyrics(trackId: Long): LyricDocument {
         val root = client.postEapi(
             apiPath = "/api/song/lyric/v1",
@@ -265,17 +262,17 @@ object LyricParser {
         return result.sortedBy { it.timeMs }
     }
 
-    /** Supports both standard LRC and YRC-formatted auxiliary tracks (tlyric / romalrc / yromalrc). */
+    /** 兼容解析 LRC 与 YRC 格式的翻译/罗马音轨道 */
     private fun parseAuxiliaryLines(raw: String): List<Pair<Long, String>> {
         if (raw.isBlank()) return emptyList()
         val lrc = parseLrcMap(raw)
         if (lrc.isNotEmpty()) return lrc.sortedBy { it.first }
-        // Fallback: YRC-style auxiliary track
+        // 兜底解析 YRC 格式副轨
         val yrc = parseYrcLines(raw)
         return yrc.map { it.timeMs to it.text }
     }
 
-    /** Generates smooth per-character timings for LRC-only tracks so karaoke highlight works everywhere. */
+    /** 为普通 LRC 生成均匀逐字时间戳以支持逐字高亮 */
     private fun synthesizeWords(text: String, startMs: Long, durationMs: Long): List<LyricWord> {
         if (text.isEmpty()) return emptyList()
         val count = text.length

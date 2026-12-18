@@ -33,7 +33,7 @@ internal fun JsonObject.arr(key: String): JsonArray? =
 
 internal fun normalizeHttps(url: String?): String? {
     val clean = url?.takeIf { it.isNotBlank() }?.replaceFirst("http://", "https://") ?: return null
-    // Strip low-res thumbnail query params (e.g. ?param=140y140) that NetEase CDN sometimes appends
+    // 剥离网易云接口附带的低清缩略图参数
     val qIdx = clean.indexOf('?')
     return if (qIdx > 0 && clean.contains("music.126.net")) {
         clean.substring(0, qIdx)

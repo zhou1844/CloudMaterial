@@ -15,9 +15,7 @@ interface LogSink {
     fun write(entry: LogEntry)
 }
 
-/**
- * Thread-safe bounded ring buffer exposed as a StateFlow for the in-app DevTools drawer.
- */
+/** 线程安全环形内存日志缓存（供调试台实时查看） */
 class InMemoryRingBufferSink(
     private val maxEntries: Int = 1000
 ) : LogSink {
@@ -56,9 +54,7 @@ class InMemoryRingBufferSink(
     }
 }
 
-/**
- * Daily rolling log file sink with automatic retention cleanup.
- */
+/** 按天滚动的本地文件日志输出 */
 class RollingFileLogSink(
     private val logDirectory: File,
     private val filePrefix: String = "cloudmusic",
@@ -87,7 +83,7 @@ class RollingFileLogSink(
                     writer.appendLine(entry.formatLine())
                 }
             } catch (_: Throwable) {
-                // Never crash the app due to file I/O logging errors.
+                // 日志写入异常不影响主流程
             }
         }
     }

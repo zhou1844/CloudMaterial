@@ -50,10 +50,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
 
-/**
- * Central singleton playback controller bridging ExoPlayer, NetEase stream resolution,
- * chorus & lyric loading, offline-first cache check, and 10-band EQ audio effects.
- */
+/** 全局单例播放控制器：管理音源解析、进度、歌词、高潮与音效 */
 @Singleton
 class PlayerController @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -146,7 +143,7 @@ class PlayerController @Inject constructor(
         val target = tracks[safeIndex]
         val existing = _playerState.value
 
-        // Fix #5: Tapping the already-active track must NOT restart it from 0!
+        // 再次点击当前曲目不从头重播
         if (existing.currentTrack?.id == target.id) {
             _playerState.update { it.copy(queue = tracks, currentIndex = safeIndex) }
             if (!exoPlayer.isPlaying) {
@@ -240,9 +237,7 @@ class PlayerController @Inject constructor(
         log.i("PlayMode switched to ${nextMode.label}")
     }
 
-    /**
-     * Switches audio quality and hot-swaps the active stream at the exact current position.
-     */
+    /** 切换音质并在当前进度热切音源 */
     fun setPreferredQuality(quality: AudioQuality) {
         val current = _playerState.value
         if (current.preferredQuality == quality) return
@@ -256,7 +251,7 @@ class PlayerController @Inject constructor(
         }
     }
 
-    /** Updates liked flag on the active track and queue immediately (optimistic UI). */
+    /** 乐观更新当前曲目与队列的喜欢状态 */
     fun updateTrackLikedLocally(trackId: Long, liked: Boolean) {
         _playerState.update { state ->
             state.copy(
@@ -334,13 +329,32 @@ class PlayerController @Inject constructor(
                     _lyrics.value = offlineLyrics
                 }
 
-                // Fetch playback stream, chorus segments, and lyrics concurrently
+                // 并行拉取高潮点与歌词
                 val chorusDeferred = async(Dispatchers.IO) {
                     ncmClient.song.fetchChorusSegments(track.id)
                 }
                 val lyricDeferred = async(Dispatchers.IO) {
-                    if (offlineLyrics != null) offlineLyrics
-                    else runCatching { ncmClient.song.fetchLyrics(track.id) }.getOrNull()
+                    if (offlineLyrics != null) {
+                        offlineLyrics
+                    } else {
+                        val remote = runCatching { ncmClient.song.fetchLyrics(track.id) }.getOrNull()
+                        if (remote != null && remote.lines.isNotEmpty()) {
+                            remote
+                        } else {
+                            // 优先回落本地关联的云盘上传歌词
+                            val localCloudLrc = java.io.File(context.filesDir, "cloud_lyrics/${track.id}.lrc")
+                            if (localCloudLrc.exists()) {
+                                runCatching {
+                                    com.cloudmusic.md3.core.ncm.api.LyricParser.parse(
+                                        trackId = track.id,
+                                        lrcRaw = localCloudLrc.readText(Charsets.UTF_8)
+                                    )
+                                }.getOrNull() ?: remote
+                            } else {
+                                remote
+                            }
+                        }
+                    }
                 }
 
                 val quality = _playerState.value.preferredQuality
@@ -407,8 +421,8 @@ class PlayerController @Inject constructor(
     private fun ensureServiceStarted() {
         if (mediaControllerBound) return
         mediaControllerBound = true
-        // Bind via Media3 MediaController so MediaSessionService enters foreground cleanly
-        // and displays Android's native Media Notification Card with zero ForegroundService exceptions (#4)
+        // 通过 MediaController 绑定播放服务以展示系统媒体通知卡片
+        // 避免后台启动前台服务异常
         runCatching {
             val token = SessionToken(context, ComponentName(context, CloudMusicPlaybackService::class.java))
             val future = MediaController.Builder(context, token).buildAsync()

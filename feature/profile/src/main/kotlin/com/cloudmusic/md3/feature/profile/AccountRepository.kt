@@ -22,10 +22,7 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Offline-first Account Repository persisting user profile, VIP status, level, stats,
- * playlists, and account-level liked track IDs into Room.
- */
+/** 离线优先账户仓库：同步并持久化用户资料、歌单与喜欢列表 */
 @Singleton
 class AccountRepository @Inject constructor(
     private val ncmClient: NcmClient,

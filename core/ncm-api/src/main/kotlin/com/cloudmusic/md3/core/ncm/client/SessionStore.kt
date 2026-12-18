@@ -8,10 +8,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
-/**
- * Abstraction for persisting session cookies and stable device identity.
- * Android layer can plug in EncryptedSharedPreferences; JVM tests use InMemorySessionStore or FileSessionStore.
- */
+/** 会话 Cookie 与设备 ID 持久化接口 */
 interface SessionStore {
     fun getCookies(): Map<String, String>
     fun putCookies(updates: Map<String, String>)

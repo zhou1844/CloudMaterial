@@ -52,7 +52,7 @@ class CommentApi(private val client: NcmHttpClient) {
         )
     }
 
-    /** Fetches floor replies under a parent comment (#5). */
+    /** 拉取评论楼层二级回复 */
     suspend fun fetchCommentFloor(
         trackId: Long,
         parentCommentId: Long,
@@ -80,7 +80,7 @@ class CommentApi(private val client: NcmHttpClient) {
         )
     }
 
-    /** Posts a new top-level comment on a song (in-app commenting). */
+    /** 发表歌曲评论 */
     suspend fun postSongComment(trackId: Long, content: String): CommentItem? {
         val root = client.postEapi(
             apiPath = "/api/resource/comments/add",
@@ -93,7 +93,7 @@ class CommentApi(private val client: NcmHttpClient) {
         return parseComment(root.obj("comment"))
     }
 
-    /** Replies to an existing comment on a song. */
+    /** 回复指定评论 */
     suspend fun replySongComment(trackId: Long, targetCommentId: Long, content: String): CommentItem? {
         val root = client.postEapi(
             apiPath = "/api/v1/resource/comments/reply",
@@ -107,7 +107,7 @@ class CommentApi(private val client: NcmHttpClient) {
         return parseComment(root.obj("comment"))
     }
 
-    /** Likes or unlikes a comment. */
+    /** 点赞/取消点赞评论 */
     suspend fun setCommentLiked(trackId: Long, commentId: Long, like: Boolean) {
         val path = if (like) "/api/v1/comment/like" else "/api/v1/comment/unlike"
         client.postEapi(
@@ -282,7 +282,7 @@ class RoamApi(private val client: NcmHttpClient) {
         )
     }
 
-    /** Heartbeat / Intelligence mode based on a liked track & playlist. */
+    /** 心动模式推荐曲目 */
     suspend fun fetchHeartbeatTracks(trackId: Long, playlistId: Long): List<Track> {
         val root = client.postEapi(
             apiPath = "/api/playmode/intelligence/list",

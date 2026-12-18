@@ -23,7 +23,7 @@ data class QrPollResult(
 class AuthApi(private val client: NcmHttpClient) {
     private val log = CloudLogger.tagged("ncm-api:auth")
 
-    /** Step 1 of QR login: obtain unikey. */
+    /** 扫码登录第 1 步：获取 unikey */
     suspend fun createQrKey(): String {
         val root = client.postEapi(
             apiPath = "/api/login/qrcode/unikey",
@@ -34,11 +34,11 @@ class AuthApi(private val client: NcmHttpClient) {
         return key
     }
 
-    /** Step 2 of QR login: build scannable official URL. */
+    /** 扫码登录第 2 步：拼接二维码链接 */
     fun buildQrLoginUrl(unikey: String): String =
         "${NcmHttpClient.WEB_HOST}/login?codekey=$unikey"
 
-    /** Step 3 of QR login: poll scan status. Cookies are captured automatically on 803. */
+    /** 扫码登录第 3 步：轮询扫码状态 */
     suspend fun pollQrStatus(unikey: String): QrPollResult {
         val root = client.postEapi(
             apiPath = "/api/login/qrcode/client/login",
@@ -68,7 +68,7 @@ class AuthApi(private val client: NcmHttpClient) {
         )
     }
 
-    /** Send SMS verification code for phone login. */
+    /** 发送手机短信验证码 */
     suspend fun sendSmsCaptcha(phone: String, countryCode: String = "86") {
         client.postEapi(
             apiPath = "/api/sms/captcha/sent",
@@ -80,7 +80,7 @@ class AuthApi(private val client: NcmHttpClient) {
         log.i("SMS captcha requested")
     }
 
-    /** Log in via phone number and SMS verification code. */
+    /** 手机号+验证码登录 */
     suspend fun loginByPhoneCaptcha(phone: String, captcha: String, countryCode: String = "86") {
         client.postEapi(
             apiPath = "/api/w/login/cellphone",
@@ -95,12 +95,12 @@ class AuthApi(private val client: NcmHttpClient) {
         log.i("Phone captcha login succeeded")
     }
 
-    /** Import raw Cookie / MUSIC_U and verify against account endpoint. */
+    /** 导入 Cookie / MUSIC_U 并校验会话 */
     fun importCookie(rawCookie: String) {
         client.importRawCookie(rawCookie)
     }
 
-    /** Refresh existing session token. */
+    /** 刷新当前登录态 */
     suspend fun refreshSession(): Boolean {
         return runCatching {
             client.postEapi("/api/login/token/refresh")
@@ -112,7 +112,7 @@ class AuthApi(private val client: NcmHttpClient) {
         }
     }
 
-    /** Log out and clear persisted session cookies. */
+    /** 退出登录并清除本地会话 */
     suspend fun logout() {
         runCatching { client.postEapi("/api/logout") }
         client.sessionStore.clearCookies()

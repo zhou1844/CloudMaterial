@@ -43,10 +43,7 @@ data class DownloadProgress(
     val message: String? = null
 )
 
-/**
- * Handles Scoped-Storage downloads for both audio files (`Music/CloudMusicMD3`)
- * and full-resolution album covers (`Pictures/CloudMusicMD3`).
- */
+/** 分区存储下载管理器：处理音频、离线歌词与高清封面保存 */
 @Singleton
 class MediaDownloadManager @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -262,9 +259,7 @@ class MediaDownloadManager @Inject constructor(
             }
         }
 
-    /**
-     * Downloads the full-resolution album cover to `Pictures/CloudMusicMD3`.
-     */
+    /** 下载原图封面至系统相册 */
     suspend fun downloadCoverImage(track: Track): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val coverUrl = track.coverUrl ?: error("该歌曲没有可用的封面地址")

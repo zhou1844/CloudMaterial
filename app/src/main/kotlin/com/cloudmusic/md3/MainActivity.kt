@@ -76,12 +76,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            // Observe ONLY coverUrl (distinctUntilChanged) — prevents 200ms playback ticks from recomposing the root!
+            // 仅监听封面地址变化，避免播放进度刷新触发根视图重组
             val coverUrl by remember {
                 playerController.playerState.map { it.currentTrack?.coverUrl }.distinctUntilChanged()
             }.collectAsStateWithLifecycle(initialValue = null)
 
-            // Wait for DataStore to emit real prefs (null -> loaded) before evaluating Splash Screen (#4)
+            // 等待 DataStore 加载完成后再判定开屏页
             val loadedPrefs by prefsRepo.preferences.collectAsStateWithLifecycle(initialValue = null)
             val prefs = loadedPrefs ?: UserPreferences()
 
@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Bulletproof Splash Screen: never dismisses until DataStore has actually loaded (#4)
+            // 开屏页控制：数据未就绪前不提前关闭
             var splashDismissed by remember { mutableStateOf(false) }
             val splashFile = remember(loadedPrefs?.splashImagePath) {
                 loadedPrefs?.splashImagePath?.let { File(it) }?.takeIf { it.exists() }
@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
 
             val showSplashOverlay = !splashDismissed && (loadedPrefs == null || splashFile != null)
 
-            // Pure MD3 locked motion config (BALANCED + PARALLAX_SLIDE + Bounce ON, zero glass blur)
+            // 固定纯正 MD3 动效配置
             val motionConfig = remember { MotionConfig() }
 
             CloudMusicMd3Theme(

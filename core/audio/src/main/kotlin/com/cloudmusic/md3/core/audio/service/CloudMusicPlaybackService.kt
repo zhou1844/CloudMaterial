@@ -13,10 +13,7 @@ import com.cloudmusic.md3.core.logger.CloudLogger
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
-/**
- * Foreground Media3 playback service providing the native Android Media Notification Card
- * with full Previous / Play-Pause / Next controls wired to [PlayerController].
- */
+/** 前台 Media3 播放服务：提供系统通知栏与锁屏播控 */
 @AndroidEntryPoint
 class CloudMusicPlaybackService : MediaSessionService() {
     private val log = CloudLogger.tagged("core:audio:service")
@@ -42,7 +39,7 @@ class CloudMusicPlaybackService : MediaSessionService() {
             )
         }
 
-        // ForwardingPlayer exposes Next/Prev commands to the system Notification Card & Lockscreen
+        // 通过 ForwardingPlayer 向系统媒体卡片暴露上下曲控制
         val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()

@@ -6,10 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Central structured logging hub. Supports multiple sinks, per-module log level overrides,
- * and automatic sensitive-data redaction.
- */
+/** 统一结构化日志中心，支持多输出端与脱敏 */
 object CloudLogger {
     private val idCounter = AtomicLong(0L)
     private val sinks = CopyOnWriteArrayList<LogSink>()

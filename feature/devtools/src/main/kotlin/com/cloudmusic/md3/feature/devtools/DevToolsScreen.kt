@@ -47,10 +47,7 @@ import com.cloudmusic.md3.core.logger.CloudLogger
 import com.cloudmusic.md3.core.logger.LogEntry
 import com.cloudmusic.md3.core.logger.LogLevel
 
-/**
- * In-app real-time Developer Debug Log Console.
- * Allows filtering by level or module tag, copying, clearing, and exporting logs via Android Share.
- */
+/** 应用内实时调试日志台（支持筛选、复制与分享） */
 @Composable
 fun DevToolsScreen(
     onBack: () -> Unit

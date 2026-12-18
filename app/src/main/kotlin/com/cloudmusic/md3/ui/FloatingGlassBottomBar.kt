@@ -41,9 +41,7 @@ import com.cloudmusic.md3.core.designsystem.components.LiquidGlassSurface
 import com.cloudmusic.md3.core.designsystem.motion.LocalMotionConfig
 import com.cloudmusic.md3.navigation.TopLevelDestination
 
-/**
- * Pure Google Material Design 3 floating 5-tab navigation pill with gliding secondaryContainer indicator.
- */
+/** 纯正 MD3 悬浮五栏底部导航 */
 @Composable
 fun FloatingGlassBottomBar(
     current: TopLevelDestination,
@@ -75,7 +73,7 @@ fun FloatingGlassBottomBar(
                 label = "md3IndicatorOffset"
             )
 
-            // Authentic MD3 secondaryContainer active indicator pill
+            // 选中态胶囊滑块指示器
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)

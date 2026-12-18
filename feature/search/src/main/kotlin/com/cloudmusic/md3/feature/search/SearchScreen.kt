@@ -113,7 +113,7 @@ fun SearchScreen(
             )
         }
 
-        // Live suggestions while typing
+        // 输入实时搜索建议
         if (!state.hasSubmitted && state.suggestions.isNotEmpty()) {
             items(state.suggestions) { suggestion ->
                 Row(

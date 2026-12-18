@@ -48,7 +48,7 @@ object AudioModule {
 
         return ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setAudioAttributes(audioAttributes, /* 处理音频焦点 */ true)
             .setHandleAudioBecomingNoisy(true)
             .build()
     }
