@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
+import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.download.MediaDownloadManager
 import com.cloudmusic.md3.core.logger.CloudLogger
 import com.cloudmusic.md3.core.model.PlaylistSummary
@@ -41,7 +43,7 @@ data class LoginUiState(
 class ProfileViewModel @Inject constructor(
     private val ncmClient: NcmClient,
     private val accountRepo: AccountRepository,
-    downloadManager: MediaDownloadManager
+    private val downloadManager: MediaDownloadManager
 ) : ViewModel() {
     private val log = CloudLogger.tagged("feature:profile")
 
@@ -76,6 +78,41 @@ class ProfileViewModel @Inject constructor(
             accountRepo.syncAccountFromServer()
                 .onFailure { log.w("Account refresh failed: ${it.message}") }
             _isRefreshing.value = false
+        }
+    }
+
+    /** 保存高清用户头像至系统相册 */
+    fun saveUserAvatar() {
+        val user = profile.value ?: return
+        val url = user.avatarUrl.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            DynamicIslandNotifier.post("开始保存头像", user.nickname, DynamicPillType.DOWNLOAD_START, durationMs = 1800L)
+            downloadManager.downloadImageToGallery(
+                imageUrl = url,
+                fileNamePrefix = "${user.nickname}_avatar",
+                notifyTitle = "高清头像已保存至相册"
+            ).onSuccess {
+                DynamicIslandNotifier.post("高清头像已保存至相册", user.nickname, DynamicPillType.SUCCESS)
+            }.onFailure { err ->
+                DynamicIslandNotifier.post("保存头像失败", err.message ?: "请重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 上传裁剪后的用户头像至网易云账户 */
+    fun updateUserAvatarBytes(jpegBytes: ByteArray) {
+        if (!ncmClient.isLoggedIn) return
+        viewModelScope.launch {
+            DynamicIslandNotifier.post("正在更换账号头像", type = DynamicPillType.UPLOAD_START, durationMs = 2800L)
+            runCatching {
+                ncmClient.account.updateUserAvatar(jpegBytes)
+            }.onSuccess {
+                DynamicIslandNotifier.post("账号头像已更新", type = DynamicPillType.SUCCESS)
+                refreshAccount()
+            }.onFailure { err ->
+                log.e("Update user avatar failed", err)
+                DynamicIslandNotifier.post("更换头像失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
+            }
         }
     }
 

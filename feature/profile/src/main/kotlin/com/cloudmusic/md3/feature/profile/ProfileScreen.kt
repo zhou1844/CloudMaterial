@@ -1,5 +1,8 @@
 package com.cloudmusic.md3.feature.profile
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -34,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +67,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.cloudmusic.md3.core.designsystem.components.FrostedCard
+import com.cloudmusic.md3.core.designsystem.components.ImageCropDialog
 import com.cloudmusic.md3.core.designsystem.components.SectionHeader
 import com.cloudmusic.md3.core.designsystem.components.VipBadgePill
 import com.cloudmusic.md3.core.model.UserProfile
@@ -84,6 +91,14 @@ fun ProfileScreen(
 
     val likedPlaylist = playlists.firstOrNull { it.isLikedPlaylist }
     val otherPlaylists = playlists.filterNot { it.isLikedPlaylist }
+    var showAvatarMenuSheet by remember { mutableStateOf(false) }
+    var pendingCropAvatarUri by remember { mutableStateOf<Uri?>(null) }
+
+    val avatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) pendingCropAvatarUri = uri
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -134,6 +149,7 @@ fun ProfileScreen(
                 AccountProfileCard(
                     profile = profile!!,
                     isRefreshing = isRefreshing,
+                    onAvatarClick = { showAvatarMenuSheet = true },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -232,6 +248,61 @@ fun ProfileScreen(
         }
     }
 
+    if (showAvatarMenuSheet && profile != null) {
+        ModalBottomSheet(onDismissRequest = { showAvatarMenuSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "个人头像",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+                if (profile!!.avatarUrl.isNotBlank()) {
+                    ListItem(
+                        leadingContent = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                        headlineContent = { Text("保存高清头像到相册") },
+                        supportingContent = { Text("保存原图至 Pictures/CloudMaterial") },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                showAvatarMenuSheet = false
+                                viewModel.saveUserAvatar()
+                            }
+                    )
+                }
+                ListItem(
+                    leadingContent = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                    headlineContent = { Text("更换账号头像") },
+                    supportingContent = { Text("从相册选图并裁剪后同步至网易云账户") },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            showAvatarMenuSheet = false
+                            avatarPicker.launch("image/*")
+                        }
+                )
+            }
+        }
+    }
+
+    pendingCropAvatarUri?.let { uri ->
+        ImageCropDialog(
+            imageUri = uri,
+            title = "裁剪个人头像",
+            circularOverlay = true,
+            outputSizePx = 720,
+            onDismiss = { pendingCropAvatarUri = null },
+            onConfirmCropped = { jpegBytes ->
+                pendingCropAvatarUri = null
+                viewModel.updateUserAvatarBytes(jpegBytes)
+            }
+        )
+    }
+
     if (loginState.showLoginSheet) {
         ModalBottomSheet(onDismissRequest = { viewModel.closeLoginSheet() }) {
             LoginSheetContent(
@@ -271,6 +342,7 @@ private fun LoggedOutBanner(
 private fun AccountProfileCard(
     profile: UserProfile,
     isRefreshing: Boolean,
+    onAvatarClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     FrostedCard(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp)) {
@@ -284,6 +356,7 @@ private fun AccountProfileCard(
                         .size(66.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(onClick = onAvatarClick)
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {

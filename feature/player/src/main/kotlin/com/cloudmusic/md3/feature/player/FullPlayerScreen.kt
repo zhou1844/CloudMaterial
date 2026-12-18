@@ -146,6 +146,12 @@ fun FullPlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.deepBackdrop)
+            // 拦截空白区域点击，防止穿透到底层迷你歌栏导致误触切歌
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
     ) {
         AmbientCoverBackground(
             primaryGlow = palette.primaryGlow,
@@ -281,24 +287,30 @@ fun FullPlayerScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = track.artistText,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(enabled = track.artists.any { it.id > 0L }) {
-                                            val validArtists = track.artists.filter { it.id > 0L }
-                                            if (validArtists.size == 1) {
-                                                onDismiss()
-                                                onOpenArtist(validArtists.first().id)
-                                            } else if (validArtists.size > 1) {
-                                                showArtistPicker = true
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = track.artistText,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = track.artists.any { it.id > 0L }) {
+                                                val validArtists = track.artists.filter { it.id > 0L }
+                                                if (validArtists.size == 1) {
+                                                    onDismiss()
+                                                    onOpenArtist(validArtists.first().id)
+                                                } else if (validArtists.size > 1) {
+                                                    showArtistPicker = true
+                                                }
                                             }
-                                        }
-                                )
+                                            .padding(vertical = 2.dp, horizontal = 2.dp)
+                                    )
+                                }
                             }
                         } else {
                             // 歌词模式：左上角持久小封面 + 同步逐字歌词

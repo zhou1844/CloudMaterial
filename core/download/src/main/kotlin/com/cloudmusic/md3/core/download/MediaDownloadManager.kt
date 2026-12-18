@@ -260,28 +260,43 @@ class MediaDownloadManager @Inject constructor(
         }
 
     /** 下载原图封面至系统相册 */
-    suspend fun downloadCoverImage(track: Track): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun downloadCoverImage(track: Track): Result<String> {
+        val coverUrl = track.coverUrl ?: return Result.failure(IllegalStateException("该歌曲没有可用的封面地址"))
+        return downloadImageToGallery(
+            imageUrl = coverUrl,
+            fileNamePrefix = "${track.name}_${track.artistText}_cover",
+            notifyTitle = "高清封面已保存至相册"
+        )
+    }
+
+    /** 通用下载网络原图至系统相册 Pictures/CloudMaterial */
+    suspend fun downloadImageToGallery(
+        imageUrl: String,
+        fileNamePrefix: String,
+        notifyTitle: String = "图片已保存至相册"
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val coverUrl = track.coverUrl ?: error("该歌曲没有可用的封面地址")
-            val fileName = sanitizeFileName("${track.name}_${track.artistText}_cover") + ".jpg"
+            val cleanUrl = imageUrl.replaceFirst("http://", "https://").substringBefore('?')
+            if (cleanUrl.isBlank()) error("图片地址为空")
+            val fileName = sanitizeFileName(fileNamePrefix) + ".jpg"
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/CloudMusicMD3")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/CloudMaterial")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("无法创建相册图片文件")
 
             try {
-                val request = Request.Builder().url(coverUrl).build()
+                val request = Request.Builder().url(cleanUrl).build()
                 httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) error("封面下载失败 (HTTP ${response.code})")
-                    val body = response.body ?: error("封面内容为空")
+                    if (!response.isSuccessful) error("图片下载失败 (HTTP ${response.code})")
+                    val body = response.body ?: error("图片内容为空")
                     resolver.openOutputStream(uri)?.use { out ->
                         body.byteStream().copyTo(out)
-                    } ?: error("无法写入封面文件")
+                    } ?: error("无法写入图片文件")
                 }
                 resolver.update(
                     uri,
@@ -293,22 +308,16 @@ class MediaDownloadManager @Inject constructor(
                 resolver.delete(uri, null, null)
                 throw t
             }
-            log.i("Saved HD cover for track=${track.id} ($fileName)")
+            log.i("Saved image to gallery: $fileName")
             notifyDownload(
-                notificationId = (track.id.hashCode() and 0x7FFFFFFF) + 40_000,
-                title = "高清封面已保存至相册",
+                notificationId = (fileName.hashCode() and 0x7FFFFFFF) + 40_000,
+                title = notifyTitle,
                 content = fileName,
                 ongoing = false
             )
             fileName
         }.onFailure { err ->
-            log.e("Cover download failed track=${track.id}: ${err.message}", err)
-            notifyDownload(
-                notificationId = (track.id.hashCode() and 0x7FFFFFFF) + 40_000,
-                title = "封面保存失败",
-                content = err.message ?: "未知错误",
-                ongoing = false
-            )
+            log.e("Image download failed ($fileNamePrefix): ${err.message}", err)
         }
     }
 

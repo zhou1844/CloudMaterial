@@ -1,8 +1,6 @@
 package com.cloudmusic.md3.feature.recommend
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -12,6 +10,7 @@ import com.cloudmusic.md3.core.audio.PlayerController
 import com.cloudmusic.md3.core.datastore.UserPreferencesRepository
 import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
 import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
+import com.cloudmusic.md3.core.download.MediaDownloadManager
 import com.cloudmusic.md3.core.logger.CloudLogger
 import com.cloudmusic.md3.core.model.PlaylistDetail
 import com.cloudmusic.md3.core.model.PlaylistSummary
@@ -28,7 +27,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.inject.Inject
 
@@ -168,6 +166,7 @@ class PlaylistDetailViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val ncmClient: NcmClient,
     private val prefsRepo: UserPreferencesRepository,
+    private val downloadManager: MediaDownloadManager,
     val playerController: PlayerController
 ) : ViewModel() {
     private val log = CloudLogger.tagged("feature:playlist-detail")
@@ -191,32 +190,31 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
-    /** 更换自建歌单封面（账户级同步） */
-    fun updatePlaylistCover(playlistId: Long, imageUri: Uri) {
+    /** 保存当前歌单高清封面至系统相册 */
+    fun savePlaylistCover() {
+        val summary = _uiState.value.detail?.summary ?: return
+        val url = summary.coverUrl.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            DynamicIslandNotifier.post("开始保存歌单封面", summary.name, DynamicPillType.DOWNLOAD_START, durationMs = 1800L)
+            downloadManager.downloadImageToGallery(
+                imageUrl = url,
+                fileNamePrefix = "${summary.name}_playlist_cover",
+                notifyTitle = "歌单封面已保存至相册"
+            ).onSuccess {
+                DynamicIslandNotifier.post("歌单封面已保存至相册", summary.name, DynamicPillType.SUCCESS)
+            }.onFailure { err ->
+                DynamicIslandNotifier.post("保存歌单封面失败", err.message ?: "请重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 更换自建歌单封面（接收裁剪后的正方形 JPEG，账户级同步） */
+    fun updatePlaylistCoverBytes(playlistId: Long, jpegBytes: ByteArray) {
         if (_uiState.value.isUpdatingCover || playlistId <= 0L) return
         viewModelScope.launch {
             _uiState.update { it.copy(isUpdatingCover = true) }
-            DynamicIslandNotifier.post("正在更换歌单封面", type = DynamicPillType.UPLOAD_START, durationMs = 2800L)
+            DynamicIslandNotifier.post("正在上传歌单封面", type = DynamicPillType.UPLOAD_START, durationMs = 2800L)
             runCatching {
-                val jpegBytes = withContext(Dispatchers.IO) {
-                    val rawBmp = appContext.contentResolver.openInputStream(imageUri)?.use {
-                        BitmapFactory.decodeStream(it)
-                    } ?: throw IllegalStateException("无法读取所选图片")
-                    // 居中裁剪为正方形并限制边长不超过 1080px
-                    val side = minOf(rawBmp.width, rawBmp.height)
-                    val x = (rawBmp.width - side) / 2
-                    val y = (rawBmp.height - side) / 2
-                    val square = Bitmap.createBitmap(rawBmp, x, y, side, side)
-                    val scaled = if (side > 1080) {
-                        Bitmap.createScaledBitmap(square, 1080, 1080, true)
-                    } else square
-                    val baos = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 90, baos)
-                    if (scaled !== square) scaled.recycle()
-                    if (square !== rawBmp) square.recycle()
-                    rawBmp.recycle()
-                    baos.toByteArray()
-                }
                 ncmClient.account.updatePlaylistCover(playlistId, jpegBytes)
             }.onSuccess { newUrl ->
                 _uiState.update { state ->

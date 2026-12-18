@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -51,6 +52,7 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -76,6 +78,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.cloudmusic.md3.core.designsystem.components.FrostedCard
+import com.cloudmusic.md3.core.designsystem.components.ImageCropDialog
 import com.cloudmusic.md3.core.designsystem.components.PlaylistCoverCard
 import com.cloudmusic.md3.core.designsystem.components.PlaylistLocalSearchBar
 import com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl
@@ -386,6 +389,8 @@ fun PlaylistDetailScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showFilterBar by remember { mutableStateOf(false) }
     var showCloudUploadSheet by remember { mutableStateOf(false) }
+    var showCoverMenuSheet by remember { mutableStateOf(false) }
+    var pendingCropCoverUri by remember { mutableStateOf<Uri?>(null) }
     var pendingRemoveTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
 
     val audioPicker = rememberLauncherForActivityResult(
@@ -398,7 +403,7 @@ fun PlaylistDetailScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null && playlistId > 0L) {
-            viewModel.updatePlaylistCover(playlistId, uri)
+            pendingCropCoverUri = uri
         }
     }
 
@@ -552,15 +557,16 @@ fun PlaylistDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val canEditCover = state.isOwnerPlaylist && playlistId > 0L
+                        val hasCover = detail.summary.coverUrl.isNotBlank()
                         Box(
                             modifier = Modifier
                                 .size(104.dp)
                                 .clip(RoundedCornerShape(22.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .then(
-                                    if (canEditCover) {
+                                    if (canEditCover || hasCover) {
                                         Modifier.clickable(enabled = !state.isUpdatingCover) {
-                                            coverPicker.launch("image/*")
+                                            showCoverMenuSheet = true
                                         }
                                     } else Modifier
                                 )
@@ -805,6 +811,67 @@ fun PlaylistDetailScreen(
                 }
             }
         }
+    }
+
+    // 歌单封面操作菜单（保存高清封面 / 裁剪并更换封面）
+    if (showCoverMenuSheet) {
+        val canEditCover = state.isOwnerPlaylist && playlistId > 0L
+        val hasCover = !state.detail?.summary?.coverUrl.isNullOrBlank()
+        ModalBottomSheet(onDismissRequest = { showCoverMenuSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "歌单封面",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+                if (hasCover) {
+                    ListItem(
+                        leadingContent = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                        headlineContent = { Text("保存高清封面到相册") },
+                        supportingContent = { Text("保存原图至 Pictures/CloudMaterial") },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                showCoverMenuSheet = false
+                                viewModel.savePlaylistCover()
+                            }
+                    )
+                }
+                if (canEditCover) {
+                    ListItem(
+                        leadingContent = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                        headlineContent = { Text("更换歌单封面") },
+                        supportingContent = { Text("从相册选图并裁剪后同步至网易云账户") },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                showCoverMenuSheet = false
+                                coverPicker.launch("image/*")
+                            }
+                    )
+                }
+            }
+        }
+    }
+
+    // 歌单封面交互式正方形裁剪弹窗
+    pendingCropCoverUri?.let { uri ->
+        ImageCropDialog(
+            imageUri = uri,
+            title = "裁剪歌单封面",
+            circularOverlay = false,
+            outputSizePx = 1080,
+            onDismiss = { pendingCropCoverUri = null },
+            onConfirmCropped = { jpegBytes ->
+                pendingCropCoverUri = null
+                viewModel.updatePlaylistCoverBytes(playlistId, jpegBytes)
+            }
+        )
     }
 
     // 删除云盘歌曲 / 移出歌单确认弹窗

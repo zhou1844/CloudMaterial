@@ -24,6 +24,7 @@ dependencies {
     implementation(project(":core:logger"))
     implementation(project(":core:ncm-api"))
     implementation(project(":core:datastore"))
+    implementation(project(":core:download"))
     implementation(project(":core:audio"))
     implementation(project(":core:designsystem"))
 

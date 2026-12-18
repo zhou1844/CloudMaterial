@@ -404,3 +404,10 @@
 - **支持账户级更换自建歌单封面**：`AccountApi.updatePlaylistCover()` 完整实现网易云图片 NOS 上传与 `/api/playlist/cover/update` 绑定；自建歌单详情页封面右下角显示小相机角标，点击选图后自动居中裁剪为正方形 JPEG 并同步更新。
 - **支持删除云盘音乐 & 移出歌单歌曲**：`AccountApi` 新增 `deleteCloudTrack()`（`/api/cloud/del`）与 `removeTrackFromPlaylist()`（`/api/playlist/manipulate/tracks`）；网盘与自建歌单列表每首歌曲右侧提供 `⋮` 按钮，点击弹出确认框即可删除/移出并刷新列表，全程通过顶部灵动岛反馈。
 - **彻底移除云盘上传歌词逻辑**：精简 `AccountApi`、`RecommendViewModel`、`RecommendScreen` 与 `PlayerController` 中全部云盘附带歌词上传与本地回落代码，专注稳定的单曲音频上传。
+
+### 6. 播放页交互精修、交互式裁剪与头像/歌单封面管理（CloudMaterial v0.1）
+- **修复封面页歌手整行误触**：`FullPlayerScreen` 歌手名称改为按文本实际宽度包裹点击区域，点击右侧空白不再误跳歌手主页。
+- **修复封面页空白区误触切歌**：`FullPlayerScreen` 根容器显式拦截空白区域指针点击，彻底阻断事件穿透至底层迷你歌栏的切歌按钮。
+- **新增通用交互式图片裁剪弹窗（`ImageCropDialog`）**：支持单指拖拽与双指捏合缩放（1x–4x 边界防黑边），提供正方形九宫格（歌单封面）与圆形遮罩（个人头像）两种取景框。
+- **歌单封面支持保存 + 裁剪更换**：点击任意歌单封面可保存高清原图至 `Pictures/CloudMaterial`，自建歌单支持选图→裁剪→上传同步至账户。
+- **个人头像支持保存 + 裁剪更换**：`AccountApi.updateUserAvatar()` 接入 `/api/user/avatar/upload/v1`，点击「我的」页头像可保存高清原图或经圆形裁剪后更换账号头像。

@@ -313,6 +313,51 @@ class AccountApi(private val client: NcmHttpClient) {
         newUrl
     }
 
+    /** 账户级更换用户头像（申请 NOS 图片令牌 -> 直传图片 -> 绑定头像） */
+    suspend fun updateUserAvatar(jpegBytes: ByteArray): String = withContext(Dispatchers.IO) {
+        if (jpegBytes.isEmpty()) throw NcmException.BusinessError(-1, "头像图片数据为空")
+        val fileName = "avatar_${System.currentTimeMillis()}.jpg"
+        val tokenRoot = client.postEapi(
+            apiPath = "/api/nos/token/alloc",
+            params = mapOf(
+                "bucket" to JsonPrimitive("yyimgs"),
+                "ext" to JsonPrimitive("jpg"),
+                "filename" to JsonPrimitive(fileName),
+                "local" to JsonPrimitive(false),
+                "nos_product" to JsonPrimitive(0),
+                "type" to JsonPrimitive("other")
+            )
+        )
+        val result = tokenRoot.obj("result") ?: throw NcmException.DecodeError("无法获取头像上传令牌")
+        val docId = result.str("docId") ?: result.long("docId")?.toString()
+            ?: throw NcmException.DecodeError("缺少头像 docId")
+        val objectKey = result.str("objectKey") ?: throw NcmException.DecodeError("缺少头像 objectKey")
+        val nosToken = result.str("token") ?: throw NcmException.DecodeError("缺少头像 NOS token")
+
+        val encodedKey = objectKey.trimStart('/').replace("/", "%2F")
+        val uploadUrl = "https://nosup-hz1.127.net/yyimgs/$encodedKey?offset=0&complete=true&version=1.0"
+        val req = Request.Builder()
+            .url(uploadUrl)
+            .post(jpegBytes.toRequestBody("image/jpeg".toMediaType()))
+            .header("x-nos-token", nosToken)
+            .header("Content-Type", "image/jpeg")
+            .build()
+        client.httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val err = resp.body?.string()?.take(200).orEmpty()
+                throw NcmException.HttpError(resp.code, "头像图片上传失败: $err")
+            }
+        }
+
+        val updateRoot = client.postEapi(
+            apiPath = "/api/user/avatar/upload/v1",
+            params = mapOf("imgid" to JsonPrimitive(docId))
+        )
+        val newUrl = normalizeHttps(updateRoot.obj("data")?.str("url")).orEmpty()
+        log.i("Updated user avatar docId=$docId")
+        newUrl
+    }
+
     /** 删除音乐网盘内指定歌曲 */
     suspend fun deleteCloudTrack(trackId: Long) {
         client.postEapi(
