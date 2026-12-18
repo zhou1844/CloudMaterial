@@ -106,13 +106,28 @@ class SongAndLyricApi(private val client: NcmHttpClient) {
         val freeTrialInfo = item.obj("freeTrialInfo")
         val isTrial = freeTrialInfo != null && (freeTrialInfo.long("end") ?: 0L) > 0L
 
+        val rawLevel = item.str("level")?.takeIf { it.isNotBlank() }
+        val br = item.int("br") ?: 0
+        val fmt = item.str("type")?.lowercase() ?: "mp3"
+        val resolvedQuality = if (rawLevel != null) {
+            AudioQuality.fromApiLevel(rawLevel)
+        } else {
+            when {
+                fmt == "flac" && br >= 1_200_000 -> AudioQuality.HIRES
+                fmt == "flac" || br >= 700_000 -> AudioQuality.LOSSLESS
+                br >= 300_000 -> AudioQuality.EXHIGH
+                br >= 180_000 -> AudioQuality.HIGHER
+                else -> quality
+            }
+        }
+
         return PlaybackUrl(
             trackId = trackId,
             url = url,
-            bitrate = item.int("br") ?: 0,
+            bitrate = br,
             sizeBytes = item.long("size") ?: 0L,
-            format = item.str("type")?.lowercase() ?: "mp3",
-            actualQuality = AudioQuality.fromApiLevel(item.str("level") ?: quality.apiLevel),
+            format = fmt,
+            actualQuality = resolvedQuality,
             isTrial = isTrial,
             md5 = item.str("md5")
         )

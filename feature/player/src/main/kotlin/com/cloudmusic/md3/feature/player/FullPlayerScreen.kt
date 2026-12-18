@@ -1,5 +1,6 @@
 package com.cloudmusic.md3.feature.player
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -47,9 +48,11 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -63,7 +66,10 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -117,12 +123,16 @@ fun FullPlayerScreen(
     val floorState by viewModel.floorState.collectAsStateWithLifecycle()
     val artistAvatars by viewModel.artistAvatars.collectAsStateWithLifecycle()
     val userCreatedPlaylists by viewModel.userCreatedPlaylists.collectAsStateWithLifecycle()
+    val togetherRoom by viewModel.togetherRoom.collectAsStateWithLifecycle()
+    val isTogetherBusy by viewModel.isTogetherBusy.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
 
     BackHandler(enabled = !isRoamMode, onBack = onDismiss)
 
     val palette = LocalAlbumPalette.current
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val coverPlayScale by animateFloatAsState(
         targetValue = if (playerState.isPlaying) 1.0f else 0.90f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
@@ -138,6 +148,7 @@ fun FullPlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showArtistPicker by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showTogetherSheet by remember { mutableStateOf(false) }
 
     val track = playerState.currentTrack
     val isLiked = track != null && (likedIds.contains(track.id) || track.isLiked)
@@ -199,22 +210,57 @@ fun FullPlayerScreen(
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { showQualitySheet = true }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        QualityBadgePill(
-                            text = playerState.activePlaybackUrl?.actualQuality?.shortBadge
-                                ?: playerState.preferredQuality.shortBadge
-                        )
-                        if (effectConfig.enabled) {
-                            Spacer(Modifier.width(6.dp))
+                        // 顶部音质切换徽章
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showQualitySheet = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            QualityBadgePill(
+                                text = playerState.activePlaybackUrl?.actualQuality?.shortBadge
+                                    ?: playerState.preferredQuality.shortBadge
+                            )
+                            if (effectConfig.enabled) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Rounded.GraphicEq,
+                                    contentDescription = "音效已开启",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        // 网易云官方「一起听」快捷入口胶囊
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    if (togetherRoom != null) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.10f)
+                                    }
+                                )
+                                .clickable { showTogetherSheet = true }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
                             Icon(
-                                Icons.Rounded.GraphicEq,
-                                contentDescription = "音效已开启",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
+                                imageVector = Icons.Rounded.People,
+                                contentDescription = "一起听",
+                                tint = if (togetherRoom != null) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (togetherRoom != null) "一起听中" else "一起听",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (togetherRoom != null) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.88f),
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -436,14 +482,6 @@ fun FullPlayerScreen(
                     }) {
                         Icon(Icons.AutoMirrored.Rounded.Comment, contentDescription = "歌曲评论", tint = Color.White)
                     }
-                    IconButton(onClick = { showQualitySheet = true }) {
-                        Text(
-                            text = playerState.preferredQuality.shortBadge,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                     IconButton(onClick = { showEqSheet = true }) {
                         Icon(
                             Icons.Rounded.Equalizer,
@@ -451,16 +489,35 @@ fun FullPlayerScreen(
                             tint = if (effectConfig.enabled) MaterialTheme.colorScheme.primary else Color.White
                         )
                     }
+                    IconButton(onClick = {
+                        val shareUrl = "https://music.163.com/song?id=${track.id}"
+                        val shareText = "分享单曲《${track.name}》- ${track.artistText}：$shareUrl"
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, track.name)
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "分享歌曲链接"))
+                    }) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = "分享歌曲链接",
+                            tint = Color.White
+                        )
+                    }
                 }
 
-                // Customizable MD3 Progress Bar with Chorus (高潮点) Highlight Overlay
+                // 可定制高潮进度条
                 ChorusProgressSection(
                     positionMs = playerState.positionMs,
                     durationMs = playerState.durationMs,
                     isPlaying = playerState.isPlaying,
                     progressBarStyleName = userPrefs.progressBarStyle.name,
                     chorusSegments = playerState.chorusSegments,
-                    onSeek = { viewModel.playerController.seekTo(it) }
+                    onSeek = {
+                        viewModel.playerController.seekTo(it)
+                        viewModel.reportTogetherCommand("SEEK")
+                    }
                 )
 
                 Spacer(Modifier.height(6.dp))
@@ -487,11 +544,18 @@ fun FullPlayerScreen(
                             Icon(modeIcon, contentDescription = playerState.playMode.label, tint = Color.White)
                         }
                     }
-                    IconButton(onClick = { viewModel.playerController.skipPrevious() }) {
+                    IconButton(onClick = {
+                        viewModel.playerController.skipPrevious()
+                        viewModel.reportTogetherCommand("GOTO")
+                    }) {
                         Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一曲", tint = Color.White, modifier = Modifier.size(34.dp))
                     }
                     FilledIconButton(
-                        onClick = { viewModel.playerController.togglePlayPause() },
+                        onClick = {
+                            val wasPlaying = playerState.isPlaying
+                            viewModel.playerController.togglePlayPause()
+                            viewModel.reportTogetherCommand(if (wasPlaying) "PAUSE" else "PLAY")
+                        },
                         shape = CircleShape,
                         modifier = Modifier.size(66.dp)
                     ) {
@@ -501,7 +565,10 @@ fun FullPlayerScreen(
                             modifier = Modifier.size(36.dp)
                         )
                     }
-                    IconButton(onClick = { if (isRoamMode && onFmNext != null) onFmNext() else viewModel.playerController.skipNext() }) {
+                    IconButton(onClick = {
+                        if (isRoamMode && onFmNext != null) onFmNext() else viewModel.playerController.skipNext()
+                        viewModel.reportTogetherCommand("GOTO")
+                    }) {
                         Icon(Icons.Rounded.SkipNext, contentDescription = "下一曲", tint = Color.White, modifier = Modifier.size(34.dp))
                     }
                     IconButton(onClick = { showQueueSheet = true }) {
@@ -613,11 +680,14 @@ fun FullPlayerScreen(
         }
     }
 
-    // 二级实用菜单（查看歌手、下载封面、音效、下载歌曲）
+    // 二级实用菜单（查看歌手、切换音质、一起听、下载封面、音效、下载歌曲）
     if (showSecondaryMenuSheet) {
+        val currentQualityLabel = (playerState.activePlaybackUrl?.actualQuality ?: playerState.preferredQuality).label
         ModalBottomSheet(onDismissRequest = { showSecondaryMenuSheet = false }) {
             SecondaryMenuSheetContent(
                 track = track,
+                currentQualityLabel = currentQualityLabel,
+                isInTogetherRoom = togetherRoom != null,
                 onOpenArtist = { artistId ->
                     showSecondaryMenuSheet = false
                     onDismiss()
@@ -626,6 +696,14 @@ fun FullPlayerScreen(
                 onOpenArtistPicker = {
                     showSecondaryMenuSheet = false
                     showArtistPicker = true
+                },
+                onOpenQuality = {
+                    showSecondaryMenuSheet = false
+                    showQualitySheet = true
+                },
+                onOpenListenTogether = {
+                    showSecondaryMenuSheet = false
+                    showTogetherSheet = true
                 },
                 onDownloadCover = {
                     showSecondaryMenuSheet = false
@@ -638,6 +716,37 @@ fun FullPlayerScreen(
                 onDownloadTrack = {
                     showSecondaryMenuSheet = false
                     viewModel.downloadCurrentTrack()
+                }
+            )
+        }
+    }
+
+    // 网易云官方「一起听」房间面板
+    if (showTogetherSheet) {
+        ModalBottomSheet(onDismissRequest = { showTogetherSheet = false }) {
+            ListenTogetherSheetContent(
+                room = togetherRoom,
+                isBusy = isTogetherBusy,
+                onCreateRoom = { viewModel.createListenTogetherRoom() },
+                onJoinRoom = { viewModel.joinListenTogetherRoom(it) },
+                onEndRoom = {
+                    viewModel.endListenTogetherRoom()
+                    showTogetherSheet = false
+                },
+                onCopyShareUrl = { url ->
+                    clipboard.setText(AnnotatedString(url))
+                    com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier.post(
+                        title = "已复制一起听邀请链接",
+                        subtitle = "发送给网易云好友即可加入同听",
+                        type = com.cloudmusic.md3.core.designsystem.components.DynamicPillType.SUCCESS
+                    )
+                },
+                onSystemShareUrl = { url ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "快来和我一起听歌吧：$url")
+                    }
+                    context.startActivity(Intent.createChooser(intent, "邀请好友一起听"))
                 }
             )
         }

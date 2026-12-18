@@ -17,6 +17,7 @@ import com.cloudmusic.md3.core.model.AudioQuality
 import com.cloudmusic.md3.core.model.CommentItem
 import com.cloudmusic.md3.core.model.CommentSortType
 import com.cloudmusic.md3.core.model.EqPreset
+import com.cloudmusic.md3.core.model.ListenTogetherRoom
 import com.cloudmusic.md3.core.model.LyricDocument
 import com.cloudmusic.md3.core.model.PlayerState
 import com.cloudmusic.md3.core.model.PlaylistSummary
@@ -24,6 +25,8 @@ import com.cloudmusic.md3.core.ncm.NcmClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -118,6 +122,176 @@ class PlayerViewModel @Inject constructor(
 
     private val _artistAvatars = MutableStateFlow<Map<Long, String>>(emptyMap())
     val artistAvatars: StateFlow<Map<Long, String>> = _artistAvatars.asStateFlow()
+
+    // 网易云官方「一起听」房间状态与同步协程
+    private val _togetherRoom = MutableStateFlow<ListenTogetherRoom?>(null)
+    val togetherRoom: StateFlow<ListenTogetherRoom?> = _togetherRoom.asStateFlow()
+
+    private val _isTogetherBusy = MutableStateFlow(false)
+    val isTogetherBusy: StateFlow<Boolean> = _isTogetherBusy.asStateFlow()
+
+    private var togetherSyncJob: Job? = null
+    private var togetherClientSeq: Long = 1L
+
+    init {
+        // 启动时检测账号是否已处于官方一起听房间
+        if (ncmClient.isLoggedIn) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { ncmClient.listenTogether.fetchStatus() }
+                    .getOrNull()
+                    ?.let { existing ->
+                        _togetherRoom.value = existing
+                        startTogetherSyncLoop(existing.roomId)
+                    }
+            }
+        }
+    }
+
+    /** 创建网易云官方一起听房间 */
+    fun createListenTogetherRoom() {
+        val track = playerState.value.currentTrack ?: return
+        val user = currentProfile.value
+        if (user == null || !ncmClient.isLoggedIn) {
+            DynamicIslandNotifier.post("请先登录账号", "登录后即可开启一起听", DynamicPillType.ERROR)
+            return
+        }
+        viewModelScope.launch {
+            _isTogetherBusy.value = true
+            runCatching {
+                val room = ncmClient.listenTogether.createRoom(track.id, user.userId)
+                val queueIds = playerState.value.queue.map { it.id }.ifEmpty { listOf(track.id) }
+                runCatching {
+                    ncmClient.listenTogether.syncPlaylist(room.roomId, queueIds, track.id, togetherClientSeq++)
+                }
+                room
+            }.onSuccess { room ->
+                _togetherRoom.value = room
+                _isTogetherBusy.value = false
+                startTogetherSyncLoop(room.roomId)
+                DynamicIslandNotifier.post("已创建一起听房间", "分享链接给好友即可同听", DynamicPillType.SUCCESS)
+            }.onFailure { err ->
+                _isTogetherBusy.value = false
+                log.e("Create ListenTogether room failed", err)
+                DynamicIslandNotifier.post("创建一起听失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 通过房间号或网易云官方邀请链接加入一起听房间 */
+    fun joinListenTogetherRoom(rawInput: String) {
+        if (!ncmClient.isLoggedIn) {
+            DynamicIslandNotifier.post("请先登录账号", "登录后即可加入一起听", DynamicPillType.ERROR)
+            return
+        }
+        val trimmed = rawInput.trim()
+        val extractedRoomId = Regex("""roomId=([A-Za-z0-9_-]+)""").find(trimmed)?.groupValues?.get(1)
+            ?: trimmed.takeIf { it.matches(Regex("""[A-Za-z0-9_-]{6,64}""")) }
+        if (extractedRoomId.isNullOrBlank()) {
+            DynamicIslandNotifier.post("房间号格式无效", "请粘贴网易云一起听链接或房间号", DynamicPillType.ERROR)
+            return
+        }
+        viewModelScope.launch {
+            _isTogetherBusy.value = true
+            runCatching {
+                val joinable = ncmClient.listenTogether.checkRoom(extractedRoomId)
+                if (!joinable) error("该房间已关闭或不可加入")
+                val statusRoom = ncmClient.listenTogether.fetchStatus()
+                    ?: ListenTogetherRoom(
+                        roomId = extractedRoomId,
+                        songId = playerState.value.currentTrack?.id ?: 0L,
+                        status = "CONNECTED"
+                    )
+                statusRoom
+            }.onSuccess { room ->
+                _togetherRoom.value = room
+                _isTogetherBusy.value = false
+                startTogetherSyncLoop(room.roomId)
+                DynamicIslandNotifier.post("已加入一起听房间", "正在与对方同步播放进度", DynamicPillType.SUCCESS)
+            }.onFailure { err ->
+                _isTogetherBusy.value = false
+                DynamicIslandNotifier.post("加入房间失败", err.message ?: "请检查链接是否有效", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 结束/退出一起听房间 */
+    fun endListenTogetherRoom() {
+        val room = _togetherRoom.value ?: return
+        togetherSyncJob?.cancel()
+        togetherSyncJob = null
+        _togetherRoom.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { ncmClient.listenTogether.endRoom(room.roomId) }
+        }
+        DynamicIslandNotifier.post("已结束一起听", type = DynamicPillType.SUCCESS, durationMs = 2000L)
+    }
+
+    /** 本地播控变化时上报给一起听房间 */
+    fun reportTogetherCommand(commandType: String) {
+        val room = _togetherRoom.value ?: return
+        val st = playerState.value
+        val track = st.currentTrack ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                ncmClient.listenTogether.reportPlayCommand(
+                    roomId = room.roomId,
+                    commandType = commandType,
+                    trackId = track.id,
+                    progressMs = st.positionMs,
+                    isPlaying = st.isPlaying,
+                    clientSeq = togetherClientSeq++
+                )
+            }
+        }
+    }
+
+    private fun startTogetherSyncLoop(roomId: String) {
+        togetherSyncJob?.cancel()
+        togetherSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive && _togetherRoom.value?.roomId == roomId) {
+                runCatching {
+                    val st = playerState.value
+                    val activeTrack = st.currentTrack
+                    if (activeTrack != null) {
+                        ncmClient.listenTogether.sendHeartbeat(
+                            roomId = roomId,
+                            songId = activeTrack.id,
+                            isPlaying = st.isPlaying,
+                            progressMs = st.positionMs
+                        )
+                    }
+                    // 刷新双人成员状态
+                    val latestRoom = ncmClient.listenTogether.fetchStatus()
+                    if (latestRoom != null && latestRoom.roomId == roomId) {
+                        _togetherRoom.value = latestRoom
+                    }
+                    // 拉取并同步对方播放状态与进度
+                    val playInfo = ncmClient.listenTogether.fetchPlayInfo(roomId)
+                    if (playInfo != null && playInfo.songId > 0L) {
+                        if (playInfo.songId != st.currentTrack?.id) {
+                            val tracks = ncmClient.song.fetchTrackDetailsBatched(listOf(playInfo.songId))
+                            tracks.firstOrNull()?.let { remoteTrack ->
+                                playerController.playTrack(remoteTrack)
+                            }
+                        } else {
+                            if (playInfo.isPlaying != st.isPlaying) {
+                                playerController.togglePlayPause()
+                            }
+                            if (kotlin.math.abs(playInfo.progressMs - st.positionMs) > 3500L) {
+                                playerController.seekTo(playInfo.progressMs)
+                            }
+                        }
+                    }
+                }
+                delay(3_000L)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        togetherSyncJob?.cancel()
+        super.onCleared()
+    }
 
     fun resolveArtistAvatars(artists: List<com.cloudmusic.md3.core.model.ArtistRef>) {
         val missing = artists.filter {

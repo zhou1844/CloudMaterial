@@ -29,10 +29,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.Button
@@ -614,8 +618,12 @@ internal fun FloorRepliesSheetContent(
 @Composable
 internal fun SecondaryMenuSheetContent(
     track: Track?,
+    currentQualityLabel: String = "",
+    isInTogetherRoom: Boolean = false,
     onOpenArtist: (Long) -> Unit,
     onOpenArtistPicker: () -> Unit,
+    onOpenQuality: () -> Unit = {},
+    onOpenListenTogether: () -> Unit = {},
     onDownloadCover: () -> Unit,
     onOpenEq: () -> Unit,
     onDownloadTrack: () -> Unit
@@ -635,6 +643,18 @@ internal fun SecondaryMenuSheetContent(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
         Spacer(Modifier.height(6.dp))
+        ListItem(
+            leadingContent = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+            headlineContent = { Text("切换播放音质") },
+            supportingContent = { Text(if (currentQualityLabel.isNotBlank()) "当前：$currentQualityLabel" else "选择无损 / Hi-Res / 超清母带") },
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onOpenQuality)
+        )
+        ListItem(
+            leadingContent = { Icon(Icons.Rounded.People, contentDescription = null) },
+            headlineContent = { Text(if (isInTogetherRoom) "一起听（连接中）" else "一起听") },
+            supportingContent = { Text("创建或加入网易云官方一起听房间，实时同步切歌与进度") },
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onOpenListenTogether)
+        )
         if (validArtists.size == 1) {
             val single = validArtists.first()
             ListItem(
@@ -958,6 +978,136 @@ internal fun AddToPlaylistSheetContent(
                             .clickable { onSelectPlaylist(playlist) }
                     )
                 }
+            }
+        }
+    }
+}
+
+/** 网易云官方「一起听」房间面板 */
+@Composable
+internal fun ListenTogetherSheetContent(
+    room: com.cloudmusic.md3.core.model.ListenTogetherRoom?,
+    isBusy: Boolean,
+    onCreateRoom: () -> Unit,
+    onJoinRoom: (String) -> Unit,
+    onEndRoom: () -> Unit,
+    onCopyShareUrl: (String) -> Unit,
+    onSystemShareUrl: (String) -> Unit
+) {
+    var joinInput by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "一起听（网易云官方互通）",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        if (room != null) {
+            Text(
+                text = "房间号：${room.roomId} · 状态：${if (room.members.size >= 2) "双人同听中" else "等待好友加入"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (room.members.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    room.members.forEach { member ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            AsyncImage(
+                                model = member.avatarUrl,
+                                contentDescription = member.nickname,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = member.nickname,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onCopyShareUrl(room.shareUrl) },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("复制邀请链接")
+                }
+                Button(
+                    onClick = { onSystemShareUrl(room.shareUrl) },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("邀请好友")
+                }
+            }
+            OutlinedButton(
+                onClick = onEndRoom,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("结束一起听", color = MaterialTheme.colorScheme.error)
+            }
+        } else {
+            Text(
+                text = "创建官方房间后，好友在网易云音乐 App 点开邀请链接即可与你实时同步切歌、暂停与播放进度。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = onCreateRoom,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.People, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isBusy) "正在连接..." else "创建一起听房间")
+            }
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = joinInput,
+                onValueChange = { joinInput = it },
+                label = { Text("或粘贴好友的一起听邀请链接 / 房间号") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(
+                onClick = {
+                    val v = joinInput
+                    joinInput = ""
+                    onJoinRoom(v)
+                },
+                enabled = joinInput.isNotBlank() && !isBusy,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("加入好友房间")
             }
         }
     }

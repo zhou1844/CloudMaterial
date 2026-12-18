@@ -3,6 +3,7 @@ package com.cloudmusic.md3.core.ncm
 import com.cloudmusic.md3.core.ncm.api.AccountApi
 import com.cloudmusic.md3.core.ncm.api.AuthApi
 import com.cloudmusic.md3.core.ncm.api.CommentApi
+import com.cloudmusic.md3.core.ncm.api.ListenTogetherApi
 import com.cloudmusic.md3.core.ncm.api.RecommendAndDiscoverApi
 import com.cloudmusic.md3.core.ncm.api.RoamApi
 import com.cloudmusic.md3.core.ncm.api.SearchApi
@@ -25,6 +26,7 @@ class NcmClient(
     val comment = CommentApi(httpClient)
     val search = SearchApi(httpClient)
     val roam = RoamApi(httpClient)
+    val listenTogether = ListenTogetherApi(httpClient)
 
     val isLoggedIn: Boolean get() = httpClient.sessionStore.isLoggedIn
 }
