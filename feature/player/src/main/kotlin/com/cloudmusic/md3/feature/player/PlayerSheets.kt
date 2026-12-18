@@ -1,0 +1,899 @@
+package com.cloudmusic.md3.feature.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.cloudmusic.md3.core.designsystem.components.TrackRowItem
+import com.cloudmusic.md3.core.designsystem.components.VipBadgePill
+import com.cloudmusic.md3.core.model.AudioEffectConfig
+import com.cloudmusic.md3.core.model.AudioQuality
+import com.cloudmusic.md3.core.model.CommentItem
+import com.cloudmusic.md3.core.model.CommentSortType
+import com.cloudmusic.md3.core.model.EqPreset
+import com.cloudmusic.md3.core.model.Track
+
+@Composable
+internal fun QualitySelectorSheet(
+    selected: AudioQuality,
+    onSelect: (AudioQuality) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Text("选择播放音质", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "切换后将在当前播放进度无缝生效",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+        AudioQuality.entries.reversed().forEach { quality ->
+            val isSelected = quality == selected
+            ListItem(
+                headlineContent = { Text(quality.label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                supportingContent = { Text("标识：${quality.shortBadge}") },
+                trailingContent = {
+                    if (isSelected) {
+                        Icon(Icons.Rounded.Check, contentDescription = "已选", tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelect(quality) }
+            )
+        }
+    }
+}
+
+/**
+ * NetEase-inspired sleek dark Comments sheet with:
+ * - Clean `评论(N)` header + `推荐  最热  最新` text tabs
+ * - Infinite scroll pagination (automatically loads next pages near bottom)
+ * - Tapping author avatar/nickname opens their User Profile
+ * - Nested reply preview + pinned bottom composer pill
+ */
+@Composable
+internal fun CommentsSheetContent(
+    state: CommentSheetState,
+    onClose: () -> Unit,
+    onSortChange: (CommentSortType) -> Unit,
+    onLoadMore: () -> Unit,
+    onLikeComment: (CommentItem) -> Unit,
+    onReplyClick: (CommentItem) -> Unit,
+    onClearReply: () -> Unit,
+    onOpenFloorReplies: (CommentItem) -> Unit,
+    onOpenAuthorProfile: (Long) -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 5
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore, state.hasMore, state.isLoadingMore) {
+        if (shouldLoadMore && state.hasMore && !state.isLoadingMore && !state.isLoading) {
+            onLoadMore()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.90f)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 16.dp)
+    ) {
+        // Header row matching reference screenshot: `评论(954)` on left, `推荐 最热 最新` on right
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "评论(${state.totalCount})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CommentSortType.entries.forEach { sort ->
+                    val active = state.sortType == sort
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSortChange(sort) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = sort.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (active) {
+                            Spacer(Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(16.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭评论区", modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+        if (state.isLoading) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(state.comments, key = { it.commentId }) { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onReplyClick(item) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(
+                                model = item.author.avatarUrl,
+                                contentDescription = item.author.nickname,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { onOpenAuthorProfile(item.author.userId) }
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onOpenAuthorProfile(item.author.userId) }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = item.author.nickname,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (item.author.isVip) {
+                                        Spacer(Modifier.width(6.dp))
+                                        VipBadgePill(text = "VIP")
+                                    }
+                                }
+                                Text(
+                                    text = buildString {
+                                        append(item.timeDisplay)
+                                        if (!item.ipLocation.isNullOrBlank()) append(" ${item.ipLocation}")
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { onLikeComment(item) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                if (item.likedCount > 0) {
+                                    Text(
+                                        text = "${item.likedCount}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (item.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Icon(
+                                    imageVector = if (item.liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                                    contentDescription = "点赞",
+                                    tint = if (item.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = item.content,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 23.sp,
+                            modifier = Modifier.padding(start = 46.dp)
+                        )
+
+                        if (!item.repliedContent.isNullOrBlank() && item.repliedTo != null) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(start = 46.dp, top = 8.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "@${item.repliedTo!!.nickname}：${item.repliedContent}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (item.replyCount > 0) {
+                            Text(
+                                text = "── 展开 ${item.replyCount} 条回复 ›",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(start = 46.dp, top = 6.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOpenFloorReplies(item) }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+                        modifier = Modifier.padding(start = 46.dp, top = 12.dp)
+                    )
+                }
+
+                if (state.isLoadingMore) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                } else if (state.hasMore && state.comments.isNotEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            OutlinedButton(onClick = onLoadMore) {
+                                Text("加载更多评论")
+                            }
+                        }
+                    }
+                } else if (!state.hasMore && state.comments.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "已加载全部评论",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom composer pill matching reference screenshot
+        state.replyTarget?.let { target ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "正在回复 @${target.author.nickname}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                IconButton(onClick = onClearReply, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "取消回复", modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = { Text(if (state.replyTarget != null) "回复 @${state.replyTarget.author.nickname}..." else "听了这么多，可能你有话想说") },
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                enabled = draft.isNotBlank() && !state.isPosting,
+                onClick = {
+                    val text = draft
+                    draft = ""
+                    onSubmit(text)
+                }
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "发送评论")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FloorRepliesSheetContent(
+    state: FloorRepliesState,
+    onBack: () -> Unit,
+    onCloseAll: () -> Unit,
+    onLoadMore: () -> Unit,
+    onLikeReply: (CommentItem) -> Unit,
+    onOpenAuthorProfile: (Long) -> Unit,
+    onSubmitReply: (String) -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 4
+        }
+    }
+    LaunchedEffect(shouldLoadMore, state.hasMore, state.isLoadingMore) {
+        if (shouldLoadMore && state.hasMore && !state.isLoadingMore && !state.isLoading) {
+            onLoadMore()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.90f)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回评论列表")
+            }
+            Text(
+                text = "回复 (${state.totalCount})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onCloseAll) {
+                Icon(Icons.Rounded.Close, contentDescription = "关闭")
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+        if (state.isLoading) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                state.parentComment?.let { parent ->
+                    item(key = "parent_${parent.commentId}") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .padding(12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AsyncImage(
+                                    model = parent.author.avatarUrl,
+                                    contentDescription = parent.author.nickname,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onOpenAuthorProfile(parent.author.userId) }
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(parent.author.nickname, style = MaterialTheme.typography.titleSmall)
+                                    Text(parent.timeDisplay, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(parent.content, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+
+                items(state.replies, key = { "rep_${it.commentId}" }) { rep ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(
+                                model = rep.author.avatarUrl,
+                                contentDescription = rep.author.nickname,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onOpenAuthorProfile(rep.author.userId) }
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rep.author.nickname, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    buildString {
+                                        append(rep.timeDisplay)
+                                        if (!rep.ipLocation.isNullOrBlank()) append(" ${rep.ipLocation}")
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { onLikeReply(rep) }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                if (rep.likedCount > 0) {
+                                    Text(
+                                        text = "${rep.likedCount}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (rep.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Icon(
+                                    imageVector = if (rep.liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                                    contentDescription = "点赞回复",
+                                    tint = if (rep.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = rep.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(start = 42.dp)
+                        )
+                    }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f),
+                        modifier = Modifier.padding(start = 42.dp, top = 10.dp)
+                    )
+                }
+
+                if (state.isLoadingMore) {
+                    item {
+                        Box(modifier = Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = { Text("回复楼主...") },
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                enabled = draft.isNotBlank(),
+                onClick = {
+                    val t = draft
+                    draft = ""
+                    onSubmitReply(t)
+                }
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "发送回复")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SecondaryMenuSheetContent(
+    track: Track?,
+    onOpenArtist: (Long) -> Unit,
+    onOpenArtistPicker: () -> Unit,
+    onDownloadCover: () -> Unit,
+    onOpenEq: () -> Unit,
+    onDownloadTrack: () -> Unit
+) {
+    val validArtists = track?.artists?.filter { it.id > 0L }.orEmpty()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Text(
+            text = track?.name ?: "实用工具菜单",
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+        Spacer(Modifier.height(6.dp))
+        if (validArtists.size == 1) {
+            val single = validArtists.first()
+            ListItem(
+                leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                headlineContent = { Text("查看歌手：${single.name}") },
+                supportingContent = { Text("进入歌手主页浏览热门歌曲与专辑") },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onOpenArtist(single.id) }
+            )
+        } else if (validArtists.size >= 2) {
+            ListItem(
+                leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                headlineContent = { Text("查看歌手") },
+                supportingContent = { Text("共 ${validArtists.size} 位合作歌手，点击选择查看主页") },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenArtistPicker)
+            )
+        }
+        ListItem(
+            leadingContent = { Icon(Icons.Rounded.Image, contentDescription = null) },
+            headlineContent = { Text("下载高清歌曲封面") },
+            supportingContent = { Text("保存原图至系统相册 Pictures/CloudMusicMD3") },
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onDownloadCover)
+        )
+        ListItem(
+            leadingContent = { Icon(Icons.Rounded.Equalizer, contentDescription = null) },
+            headlineContent = { Text("调音效与预设均衡器 (10 段 EQ)") },
+            supportingContent = { Text("31Hz–16kHz 均衡调节、重低音、3D 环绕与预设库") },
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onOpenEq)
+        )
+        ListItem(
+            leadingContent = { Icon(Icons.Rounded.Download, contentDescription = null) },
+            headlineContent = { Text("下载当前歌曲（含离线歌词）") },
+            supportingContent = { Text("按下载音质保存至本地曲库") },
+            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onDownloadTrack)
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AudioEffectsSheetContent(
+    config: AudioEffectConfig,
+    customPresets: List<EqPreset>,
+    onApplyPreset: (EqPreset) -> Unit,
+    onUpdateConfig: (AudioEffectConfig) -> Unit,
+    onSaveCustomPreset: (String) -> Unit
+) {
+    val allPresets = remember(customPresets) { EqPreset.BUILT_IN_PRESETS + customPresets }
+    var customName by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.86f)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("音效与 10 段均衡器", style = MaterialTheme.typography.titleLarge)
+            Switch(
+                checked = config.enabled,
+                onCheckedChange = { onUpdateConfig(config.copy(enabled = it)) }
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text("预设音效", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            allPresets.forEach { preset ->
+                FilterChip(
+                    selected = config.activePresetId == preset.id,
+                    onClick = { onApplyPreset(preset) },
+                    label = { Text(preset.name) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text("重低音增强 (${(config.bassBoostLevel * 100).toInt()}%)", style = MaterialTheme.typography.labelLarge)
+        Slider(
+            value = config.bassBoostLevel,
+            onValueChange = { onUpdateConfig(config.copy(enabled = true, activePresetId = "custom", bassBoostLevel = it)) },
+            valueRange = 0f..1f
+        )
+
+        Text("3D 环绕声场 (${(config.virtualizerLevel * 100).toInt()}%)", style = MaterialTheme.typography.labelLarge)
+        Slider(
+            value = config.virtualizerLevel,
+            onValueChange = { onUpdateConfig(config.copy(enabled = true, activePresetId = "custom", virtualizerLevel = it)) },
+            valueRange = 0f..1f
+        )
+
+        Spacer(Modifier.height(10.dp))
+        Text("10 段频点增益 (-12dB ~ +12dB)", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+
+        EqPreset.BAND_FREQUENCIES_HZ.forEachIndexed { idx, freqHz ->
+            val gain = config.bandGainsDb.getOrElse(idx) { 0f }
+            val label = if (freqHz >= 1000) "${freqHz / 1000}kHz" else "${freqHz}Hz"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(50.dp))
+                Slider(
+                    value = gain,
+                    onValueChange = { newGain ->
+                        val updated = config.bandGainsDb.toMutableList().apply {
+                            while (size < 10) add(0f)
+                            this[idx] = newGain
+                        }
+                        onUpdateConfig(
+                            config.copy(
+                                enabled = true,
+                                activePresetId = "custom",
+                                bandGainsDb = updated
+                            )
+                        )
+                    },
+                    valueRange = -12f..12f,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "%+.1f".format(gain),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.width(42.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = customName,
+                onValueChange = { customName = it },
+                placeholder = { Text("命名并保存当前自定义音效") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                enabled = customName.isNotBlank(),
+                onClick = {
+                    onSaveCustomPreset(customName)
+                    customName = ""
+                }
+            ) {
+                Text("保存")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = { onApplyPreset(EqPreset.BUILT_IN_PRESETS.first()) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("重置为纯净原声")
+        }
+    }
+}
+
+@Composable
+internal fun ArtistPickerSheetContent(
+    artists: List<com.cloudmusic.md3.core.model.ArtistRef>,
+    resolvedAvatars: Map<Long, String> = emptyMap(),
+    onSelectArtist: (Long) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Text(
+            text = "选择要查看的歌手",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+        )
+        artists.forEach { artist ->
+            val avatar = artist.avatarUrl?.takeIf { it.isNotBlank() } ?: resolvedAvatars[artist.id]
+            ListItem(
+                leadingContent = {
+                    if (!avatar.isNullOrBlank()) {
+                        AsyncImage(
+                            model = avatar,
+                            contentDescription = artist.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                },
+                headlineContent = { Text(artist.name, style = MaterialTheme.typography.titleMedium) },
+                supportingContent = { Text("进入歌手主页查看热门单曲与专辑") },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectArtist(artist.id) }
+            )
+        }
+    }
+}
+
+@Composable
+internal fun QueueSheetContent(
+    queue: List<Track>,
+    currentIndex: Int,
+    onSelectIndex: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.70f)
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 24.dp)
+    ) {
+        Text(
+            text = "当前播放队列 (${queue.size})",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            itemsIndexed(queue, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+                TrackRowItem(
+                    track = track,
+                    index = idx,
+                    isActive = idx == currentIndex,
+                    onClick = { onSelectIndex(idx) }
+                )
+            }
+        }
+    }
+}

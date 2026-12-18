@@ -1,0 +1,311 @@
+package com.cloudmusic.md3.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.cloudmusic.md3.core.audio.PlayerController
+import com.cloudmusic.md3.core.designsystem.components.TopDynamicPillHost
+import com.cloudmusic.md3.core.designsystem.motion.LocalMotionConfig
+import com.cloudmusic.md3.feature.devtools.DevToolsScreen
+import com.cloudmusic.md3.feature.discover.DiscoverScreen
+import com.cloudmusic.md3.feature.player.FullPlayerScreen
+import com.cloudmusic.md3.feature.profile.AlbumDetailScreen
+import com.cloudmusic.md3.feature.profile.ArtistDetailScreen
+import com.cloudmusic.md3.feature.profile.DownloadsScreen
+import com.cloudmusic.md3.feature.profile.ProfileScreen
+import com.cloudmusic.md3.feature.profile.SettingsScreen
+import com.cloudmusic.md3.feature.profile.UserDetailScreen
+import com.cloudmusic.md3.feature.recommend.PlaylistDetailScreen
+import com.cloudmusic.md3.feature.recommend.RecommendScreen
+import com.cloudmusic.md3.feature.roam.RoamViewModel
+import com.cloudmusic.md3.feature.search.SearchScreen
+import com.cloudmusic.md3.navigation.TopLevelDestination
+
+private const val ROUTE_PLAYLIST_DETAIL = "playlist/{playlistId}"
+private const val ROUTE_ARTIST_DETAIL = "artist/{artistId}"
+private const val ROUTE_ALBUM_DETAIL = "album/{albumId}"
+private const val ROUTE_USER_DETAIL = "user/{userId}"
+private const val ROUTE_DOWNLOADS = "downloads"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_DEVTOOLS = "devtools"
+
+private fun isZoomRoute(route: String?): Boolean =
+    route != null && (route.startsWith("playlist/") || route.startsWith("album/"))
+
+@Composable
+fun CloudMusicAppRoot(
+    playerController: PlayerController
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    val currentTab = TopLevelDestination.entries.firstOrNull { it.route == currentRoute }
+    val showBottomBar = currentTab != null
+    val showMiniPlayer = currentRoute != TopLevelDestination.ROAM.route &&
+        currentRoute != ROUTE_DEVTOOLS &&
+        currentRoute != ROUTE_SETTINGS
+    val motion = LocalMotionConfig.current
+
+    var showFullPlayer by remember { mutableStateOf(false) }
+
+    fun openPlaylist(playlistId: Long) = navController.navigate("playlist/$playlistId")
+    fun openArtist(artistId: Long) = navController.navigate("artist/$artistId")
+    fun openAlbum(albumId: Long) = navController.navigate("album/$albumId")
+    fun openUser(userId: Long) = navController.navigate("user/$userId")
+
+    fun switchTab(target: TopLevelDestination) {
+        navController.navigate(target.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    // Pure Material Design 3 — zero Haze blur capture overhead
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = TopLevelDestination.RECOMMEND.route,
+                enterTransition = {
+                    fadeIn(tween(motion.duration(240))) +
+                        scaleIn(initialScale = 0.96f, animationSpec = motion.gracefulTween(300))
+                },
+                exitTransition = {
+                    if (isZoomRoute(targetState.destination.route)) {
+                        motion.backgroundExitTransition(preferZoom = true)
+                    } else {
+                        fadeOut(tween(motion.duration(200))) +
+                            scaleOut(targetScale = 0.98f, animationSpec = motion.gracefulTween(260))
+                    }
+                },
+                popEnterTransition = {
+                    if (isZoomRoute(initialState.destination.route)) {
+                        motion.backgroundPopEnterTransition(preferZoom = true)
+                    } else {
+                        fadeIn(tween(motion.duration(240))) +
+                            scaleIn(initialScale = 0.96f, animationSpec = motion.gracefulTween(300))
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                composable(TopLevelDestination.RECOMMEND.route) {
+                    RecommendScreen(
+                        onOpenPlaylist = ::openPlaylist,
+                        onOpenDailyRecommend = { openPlaylist(-1L) },
+                        onNavigateToLogin = { switchTab(TopLevelDestination.PROFILE) },
+                        onNavigateToRoam = { switchTab(TopLevelDestination.ROAM) }
+                    )
+                }
+                composable(TopLevelDestination.DISCOVER.route) {
+                    DiscoverScreen(onOpenPlaylist = ::openPlaylist)
+                }
+                composable(TopLevelDestination.SEARCH.route) {
+                    SearchScreen(
+                        onOpenPlaylist = ::openPlaylist,
+                        onOpenArtist = ::openArtist,
+                        onOpenAlbum = ::openAlbum,
+                        onOpenUserProfile = ::openUser
+                    )
+                }
+                composable(TopLevelDestination.ROAM.route) {
+                    val roamViewModel: RoamViewModel = hiltViewModel()
+                    val roamState by roamViewModel.uiState.collectAsStateWithLifecycle()
+                    val playerState by playerController.playerState.collectAsStateWithLifecycle()
+
+                    LaunchedEffect(roamState.fmTracks) {
+                        if (!playerState.hasActiveTrack && roamState.fmTracks.isNotEmpty()) {
+                            playerController.playTracks(roamState.fmTracks, roamState.currentFmIndex)
+                        }
+                    }
+
+                    if (playerState.hasActiveTrack) {
+                        FullPlayerScreen(
+                            onDismiss = {},
+                            onOpenArtist = ::openArtist,
+                            onOpenUserProfile = ::openUser,
+                            isRoamMode = true,
+                            onFmDislike = { roamViewModel.dislikeCurrentTrack() },
+                            onFmNext = { roamViewModel.nextFmTrack() }
+                        )
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+                composable(TopLevelDestination.PROFILE.route) {
+                    ProfileScreen(
+                        onOpenPlaylist = ::openPlaylist,
+                        onOpenDailyRecommend = { openPlaylist(-1L) },
+                        onOpenCloudDisk = { openPlaylist(-2L) },
+                        onOpenDownloads = { navController.navigate(ROUTE_DOWNLOADS) },
+                        onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                        onOpenDevTools = { navController.navigate(ROUTE_DEVTOOLS) }
+                    )
+                }
+
+                composable(
+                    route = ROUTE_PLAYLIST_DETAIL,
+                    arguments = listOf(navArgument("playlistId") { type = NavType.LongType }),
+                    enterTransition = { motion.detailEnterTransition(preferZoom = true) },
+                    exitTransition = { motion.backgroundExitTransition(preferZoom = false) },
+                    popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = true) }
+                ) { entry ->
+                    val id = entry.arguments?.getLong("playlistId") ?: 0L
+                    PlaylistDetailScreen(playlistId = id, onBack = { navController.popBackStack() })
+                }
+
+                composable(
+                    route = ROUTE_ARTIST_DETAIL,
+                    arguments = listOf(navArgument("artistId") { type = NavType.LongType }),
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    exitTransition = { motion.backgroundExitTransition(preferZoom = true) },
+                    popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = true) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) { entry ->
+                    val id = entry.arguments?.getLong("artistId") ?: 0L
+                    ArtistDetailScreen(
+                        artistId = id,
+                        onBack = { navController.popBackStack() },
+                        onOpenAlbum = ::openAlbum
+                    )
+                }
+
+                composable(
+                    route = ROUTE_ALBUM_DETAIL,
+                    arguments = listOf(navArgument("albumId") { type = NavType.LongType }),
+                    enterTransition = { motion.detailEnterTransition(preferZoom = true) },
+                    exitTransition = { motion.backgroundExitTransition(preferZoom = false) },
+                    popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = true) }
+                ) { entry ->
+                    val id = entry.arguments?.getLong("albumId") ?: 0L
+                    AlbumDetailScreen(albumId = id, onBack = { navController.popBackStack() })
+                }
+
+                composable(
+                    route = ROUTE_USER_DETAIL,
+                    arguments = listOf(navArgument("userId") { type = NavType.LongType }),
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    exitTransition = { motion.backgroundExitTransition(preferZoom = true) },
+                    popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = true) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) { entry ->
+                    val id = entry.arguments?.getLong("userId") ?: 0L
+                    UserDetailScreen(
+                        userId = id,
+                        onBack = { navController.popBackStack() },
+                        onOpenPlaylist = ::openPlaylist
+                    )
+                }
+
+                composable(
+                    route = ROUTE_DOWNLOADS,
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) {
+                    DownloadsScreen(onBack = { navController.popBackStack() })
+                }
+
+                composable(
+                    route = ROUTE_SETTINGS,
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) {
+                    SettingsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenDevTools = { navController.navigate(ROUTE_DEVTOOLS) }
+                    )
+                }
+
+                composable(
+                    route = ROUTE_DEVTOOLS,
+                    enterTransition = { slideInVertically(motion.sheetSlideSpec) { it / 3 } + fadeIn(tween(motion.duration(220))) },
+                    popExitTransition = { slideOutVertically(motion.sheetSlideSpec) { it / 3 } + fadeOut(tween(motion.duration(180))) }
+                ) {
+                    DevToolsScreen(onBack = { navController.popBackStack() })
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showMiniPlayer) {
+                    FloatingMiniPlayerBar(
+                        playerController = playerController,
+                        onOpenFullPlayer = { showFullPlayer = true }
+                    )
+                }
+                if (showBottomBar) {
+                    FloatingGlassBottomBar(
+                        current = currentTab!!,
+                        onSelect = ::switchTab
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showFullPlayer,
+                enter = slideInVertically(motion.sheetSlideSpec) { it } + fadeIn(tween(motion.duration(240))),
+                exit = slideOutVertically(motion.sheetSlideSpec) { it } + fadeOut(tween(motion.duration(200))),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                FullPlayerScreen(
+                    onDismiss = { showFullPlayer = false },
+                    onOpenArtist = ::openArtist,
+                    onOpenUserProfile = ::openUser
+                )
+            }
+
+            // Dynamic-Island-style top drop-down pill overlay above all screens & FullPlayer
+            TopDynamicPillHost(modifier = Modifier.align(Alignment.TopCenter))
+        }
+    }
+}

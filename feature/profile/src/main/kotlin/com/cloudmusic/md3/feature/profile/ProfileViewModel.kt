@@ -1,0 +1,215 @@
+package com.cloudmusic.md3.feature.profile
+
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.cloudmusic.md3.core.download.MediaDownloadManager
+import com.cloudmusic.md3.core.logger.CloudLogger
+import com.cloudmusic.md3.core.model.PlaylistSummary
+import com.cloudmusic.md3.core.model.UserProfile
+import com.cloudmusic.md3.core.ncm.NcmClient
+import com.cloudmusic.md3.core.ncm.api.QrLoginStatus
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+
+data class LoginUiState(
+    val showLoginSheet: Boolean = false,
+    val qrBitmap: Bitmap? = null,
+    val qrStatusText: String = "点击生成登录二维码",
+    val smsCountdownSec: Int = 0,
+    val isSubmitting: Boolean = false,
+    val message: String? = null
+)
+
+@HiltViewModel
+class ProfileViewModel @Inject constructor(
+    private val ncmClient: NcmClient,
+    private val accountRepo: AccountRepository,
+    downloadManager: MediaDownloadManager
+) : ViewModel() {
+    private val log = CloudLogger.tagged("feature:profile")
+
+    val profile: StateFlow<UserProfile?> = accountRepo.profile
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val playlists: StateFlow<List<PlaylistSummary>> = accountRepo.playlists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val downloadCount: StateFlow<Int> = downloadManager.downloadedRecords
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _loginState = MutableStateFlow(LoginUiState())
+    val loginState: StateFlow<LoginUiState> = _loginState.asStateFlow()
+
+    private var qrPollJob: Job? = null
+    private var smsTimerJob: Job? = null
+
+    init {
+        if (ncmClient.isLoggedIn) {
+            refreshAccount()
+        }
+    }
+
+    fun refreshAccount() {
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            accountRepo.syncAccountFromServer()
+                .onFailure { log.w("Account refresh failed: ${it.message}") }
+            _isRefreshing.value = false
+        }
+    }
+
+    fun openLoginSheet() {
+        _loginState.update { it.copy(showLoginSheet = true, message = null) }
+        startQrLogin()
+    }
+
+    fun closeLoginSheet() {
+        qrPollJob?.cancel()
+        _loginState.update { it.copy(showLoginSheet = false) }
+    }
+
+    fun startQrLogin() {
+        qrPollJob?.cancel()
+        qrPollJob = viewModelScope.launch {
+            _loginState.update { it.copy(qrStatusText = "正在生成二维码...", qrBitmap = null, message = null) }
+            try {
+                val key = ncmClient.auth.createQrKey()
+                val url = ncmClient.auth.buildQrLoginUrl(key)
+                val bmp = withContext(Dispatchers.Default) { generateQrBitmap(url, 512) }
+                _loginState.update { it.copy(qrBitmap = bmp, qrStatusText = "请使用网易云音乐 App 扫码登录") }
+
+                while (isActive) {
+                    delay(2000L)
+                    val poll = ncmClient.auth.pollQrStatus(key)
+                    when (poll.status) {
+                        QrLoginStatus.WAITING -> Unit
+                        QrLoginStatus.CONFIRMING -> {
+                            _loginState.update { it.copy(qrStatusText = "已扫码，请在手机上点击确认") }
+                        }
+                        QrLoginStatus.EXPIRED -> {
+                            _loginState.update { it.copy(qrStatusText = "二维码已过期，点击重新生成") }
+                            break
+                        }
+                        QrLoginStatus.SUCCESS -> {
+                            _loginState.update { it.copy(qrStatusText = "登录成功，正在同步账户数据...") }
+                            accountRepo.syncAccountFromServer()
+                            closeLoginSheet()
+                            break
+                        }
+                        QrLoginStatus.UNKNOWN -> Unit
+                    }
+                }
+            } catch (t: Throwable) {
+                log.e("QR login flow failed", t)
+                _loginState.update { it.copy(qrStatusText = "二维码加载失败：${t.message}") }
+            }
+        }
+    }
+
+    fun sendSmsCode(phone: String) {
+        if (phone.length < 7) {
+            _loginState.update { it.copy(message = "请输入有效的手机号") }
+            return
+        }
+        viewModelScope.launch {
+            _loginState.update { it.copy(isSubmitting = true, message = null) }
+            runCatching { ncmClient.auth.sendSmsCaptcha(phone.trim()) }
+                .onSuccess {
+                    _loginState.update { it.copy(isSubmitting = false, message = "验证码已发送", smsCountdownSec = 60) }
+                    startSmsCountdown()
+                }
+                .onFailure { err ->
+                    _loginState.update { it.copy(isSubmitting = false, message = err.message ?: "发送验证码失败") }
+                }
+        }
+    }
+
+    fun loginWithSms(phone: String, captcha: String) {
+        if (phone.isBlank() || captcha.isBlank()) {
+            _loginState.update { it.copy(message = "请填写手机号与验证码") }
+            return
+        }
+        viewModelScope.launch {
+            _loginState.update { it.copy(isSubmitting = true, message = null) }
+            runCatching {
+                ncmClient.auth.loginByPhoneCaptcha(phone.trim(), captcha.trim())
+                accountRepo.syncAccountFromServer().getOrThrow()
+            }.onSuccess {
+                _loginState.update { it.copy(isSubmitting = false) }
+                closeLoginSheet()
+            }.onFailure { err ->
+                _loginState.update { it.copy(isSubmitting = false, message = err.message ?: "验证码登录失败") }
+            }
+        }
+    }
+
+    fun loginWithCookie(rawCookie: String) {
+        if (rawCookie.isBlank()) {
+            _loginState.update { it.copy(message = "请粘贴 MUSIC_U 或完整 Cookie") }
+            return
+        }
+        viewModelScope.launch {
+            _loginState.update { it.copy(isSubmitting = true, message = null) }
+            ncmClient.auth.importCookie(rawCookie)
+            accountRepo.syncAccountFromServer()
+                .onSuccess {
+                    _loginState.update { it.copy(isSubmitting = false) }
+                    closeLoginSheet()
+                }
+                .onFailure { err ->
+                    ncmClient.auth.logout()
+                    _loginState.update { it.copy(isSubmitting = false, message = "Cookie 无效或已过期：${err.message}") }
+                }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            accountRepo.logout()
+        }
+    }
+
+    private fun startSmsCountdown() {
+        smsTimerJob?.cancel()
+        smsTimerJob = viewModelScope.launch {
+            var sec = 60
+            while (sec > 0 && isActive) {
+                delay(1000L)
+                sec--
+                _loginState.update { it.copy(smsCountdownSec = sec) }
+            }
+        }
+    }
+
+    private fun generateQrBitmap(content: String, sizePx: Int): Bitmap {
+        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        for (x in 0 until sizePx) {
+            for (y in 0 until sizePx) {
+                bmp.setPixel(x, y, if (matrix[x, y]) AndroidColor.BLACK else AndroidColor.WHITE)
+            }
+        }
+        return bmp
+    }
+}

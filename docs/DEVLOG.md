@@ -1,0 +1,392 @@
+# 网易云音乐 MD3（CloudMusicMD3）开发日志
+
+> 本文档按迭代版本严格记录每次更新内容、累计已实现功能与详细代码实现细节，便于追踪架构演进与独立模块调试。
+
+---
+
+## v0.1.0 — 阶段 1：工程骨架、日志系统与独立协议内核（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **新增 Gradle 多模块工程骨架**：完成 `settings.gradle.kts`、`build.gradle.kts`、`gradle.properties`、`gradle/libs.versions.toml` 与 GitHub Actions CI 工作流（`.github/workflows/android-ci.yml`）。
+- **新增 `:core:model` 纯 Kotlin 领域模型模块**：定义歌曲、音质、高潮点、账户画像（含 VIP/等级/听歌时长/关注/粉丝/网盘）、歌单、同步歌词、评论、搜索、10 段 EQ 音效预设及全局播放器状态模型。
+- **新增 `:core:logger` 结构化日志模块**：实现分级日志（`V/D/I/W/E`）、敏感数据自动脱敏（Cookie/手机号/验证码）、多输出目标（控制台、7 天轮转日志文件、供应用内调试抽屉消费的 `StateFlow` 内存环形缓冲区）及按模块前缀动态调级能力。
+- **新增 `:core:ncm-api` 独立网易云直连协议引擎**：完全独立实现 EAPI AES-128-ECB + MD5 加解密、OkHttp 4 传输层、设备 ID 与 Cookie 持久化抽象，以及涵盖认证、账户、推荐、精选、歌曲/高潮点/歌词、评论/发评、搜索、漫游的全套分域接口。
+- **新增 JVM 单元测试**：补充 `NcmCoreUnitTest`（加密块对齐与歌词合并测试）与 `LogSanitizerTest`（敏感字段脱敏测试）。
+
+### 2. 当前累计已实现功能总览
+- [x] 多模块 Gradle 工程与版本目录（Kotlin 2.1 + AGP 8.7 + Compose/Media3/Room/Haze 依赖基线）
+- [x] 全链路结构化日志系统（自动脱敏 + 文件轮转 + 内存实时流）
+- [x] 网易云直连协议引擎（零第三方服务器，独立 EAPI 加密）
+  - [x] 扫码登录 / 手机验证码登录 / 手动导入 Cookie / 刷新会话 / 退出登录
+  - [x] 账户档案（VIP、等级、听歌时长、关注/粉丝）、喜欢音乐列表、账户级红心喜欢、歌单、音乐网盘
+  - [x] 每日推荐、推荐歌单、精选分类歌单、精品歌单、排行榜
+  - [x] 歌曲多音质播放地址（含自动降级回落）、歌曲高潮点（Chorus）、逐行/翻译歌词解析
+  - [x] 歌曲评论拉取、应用内发表评论、回复评论、评论点赞
+  - [x] 全网搜索（单曲/歌单/歌手/专辑）、热搜、搜索建议
+  - [x] 私人漫游（FM）、不喜欢（Trash）、心动模式
+- [ ] 本地持久化层（Room + 加密 DataStore）与 MD3 × Liquid Glass 设计系统（阶段 2）
+- [ ] Media3 音频引擎、10 段原生 EQ 音效与歌曲/封面下载器（阶段 3）
+- [ ] 五大业务模块 UI 与账户登录交互（阶段 4）
+- [ ] 沉浸式播放页（封面↔左上角歌词形变）、评论/音效面板与应用内调试台（阶段 5）
+
+### 3. 详细代码实现细节
+| 模块 | 关键文件 | 核心职责与设计细节 |
+| :--- | :--- | :--- |
+| 工程根配置 | `settings.gradle.kts`, `gradle/libs.versions.toml` | 采用分阶段模块化接入策略，当前启用 3 个纯 Kotlin 核心模块，确保每阶段均可独立构建与测试。 |
+| `:core:model` | `Track.kt`, `UserProfile.kt`, `PlaylistAndLyric.kt`, `CommentAndSearch.kt`, `AudioEffectAndPlayerState.kt` | 所有跨模块传输实体均标注 `@Serializable`；`AudioQuality` 内置降级排序权重 `fallbackOrder`；`LyricDocument.activeIndexAt()` 使用二分查找实现 $O(\log N)$ 歌词行定位；`EqPreset` 内置 8 套 10 段预设音效（31Hz–16kHz）。 |
+| `:core:logger` | `LogModels.kt`, `LogSinks.kt`, `CloudLogger.kt` | `LogSanitizer` 通过正则屏蔽 `MUSIC_U`、`__csrf`、手机号中间四位与验证码；`InMemoryRingBufferSink` 维护 1500 条线程安全环形缓冲并暴露 `StateFlow<List<LogEntry>>` 供阶段 5 的应用内调试抽屉实时渲染与导出；`RollingFileLogSink` 按日切分文件并自动清理超过 7 天的旧日志。 |
+| `:core:ncm-api` | `crypto/NcmCrypto.kt` | 使用 JDK 标准 `javax.crypto.Cipher("AES/ECB/PKCS5Padding")` 与 `MessageDigest("MD5")` 独立实现 EAPI 签名加密，输出大写 Hex 表单参数。 |
+| `:core:ncm-api` | `client/SessionStore.kt`, `client/NcmHttpClient.kt` | `SessionStore` 解耦凭证存储（支持内存/文件/Android 加密存储）；首次运行自动生成并持久化 52 位十六进制 `deviceId`；`postEapi()` 注入统一请求头、自动捕获 `Set-Cookie`、记录接口耗时并将业务码 `301/302` 与 `-460/-462` 映射为强类型 `NcmException`。 |
+| `:core:ncm-api` | `api/AuthApi.kt`, `AccountApi.kt`, `RecommendAndDiscoverApi.kt`, `SongAndLyricApi.kt`, `CommentSearchRoamApi.kt`, `NcmClient.kt` | 按业务领域拆分为 7 个独立 API 类并由 `NcmClient` 统一聚合。`SongAndLyricApi.fetchPlaybackUrl()` 实现从目标音质向下自动回落；`fetchChorusSegments()` 拉取副歌高潮时间戳；`LyricParser` 支持毫秒/百分秒时间戳与 ±150ms 容差翻译匹配。 |
+
+### 4. 下一步计划
+进入**阶段 2**：落地 `:core:database`（Room 持久化）、`:core:datastore`（加密 Cookie 与偏好设置）、`:core:designsystem`（MD3 封面动态取色引擎 + iOS 26 Liquid Glass 硬件毛玻璃组件）以及 `:app` 悬浮五标签底栏与状态感知悬浮迷你播放横框骨架。
+
+---
+
+## v0.2.0 — 阶段 2：本地持久化层、MD3 × iOS 26 液态毛玻璃设计系统与应用悬浮框架（2026-12-18）
+
+> 注：项目目录已迁移至 `/storage/emulated/0/Download/Cloudmusic1/`。
+
+### 1. 本次更新内容（Changelog）
+- **新增 `:core:datastore` 加密会话与偏好设置模块**：
+  - 实现 `AndroidEncryptedSessionStore`（基于 Android Keystore `EncryptedSharedPreferences`，含安全降级策略），安全持久化网易云 Cookie 与 52 位设备指纹。
+  - 实现 `UserPreferencesRepository`（Jetpack DataStore），持久化音质偏好、播放模式、动态取色开关、10 段 EQ 音效配置及最近登录 UID。
+  - 通过 Hilt 装配 `SessionStore` 与全局单例 `NcmClient`。
+- **新增 `:core:database` Room 持久化数据库模块**：
+  - 建立 6 张核心数据表：`user_profiles`（账户全量档案）、`user_playlists`（用户歌单）、`liked_track_ids`（红心喜欢索引）、`search_history`（搜索历史）、`custom_eq_presets`（自定义音效预设）、`download_records`（歌曲下载记录），并提供响应式 `Flow` DAO 与 Hilt 模块。
+- **新增 `:core:designsystem`（Google MD3 × iOS 26 Liquid Glass 设计系统）**：
+  - `DynamicColorEngine`：基于 `androidx.palette` 从封面 `Bitmap` 提取主色与氛围光，实时生成深浅两套 MD3 `ColorScheme`。
+  - `CloudMusicMd3Theme`：内置平滑色彩动画过渡与全局 `LocalHazeState`、`LocalAlbumPalette` 上下文。
+  - `LiquidGlassSurface`：集成 `Haze` 硬件级实时背景模糊（API 31+ `RenderEffect`，API 29–30 优雅降级）、半透明多层流光底色与 1dp 镜面高光折射描边。
+  - 沉淀通用业务 UI 组件：`TrackRowItem`、`PlaylistCoverCard`、`SectionHeader`、`VipBadgePill`、`QualityBadgePill` 及可复用的歌单内实时搜索栏 `PlaylistLocalSearchBar`。
+- **新增 `:app` 主应用壳与悬浮导航体系**：
+  - `CloudMusicApplication`：初始化 Hilt 与 `CloudLogger`（同步挂载 `AndroidLogcatSink` + 7 天自动清理的 `RollingFileLogSink`）。
+  - `FloatingGlassBottomBar`：iOS 26 液态毛玻璃悬浮五标签底栏，从左到右固定为 **推荐｜精选｜搜索｜漫游｜我的**，带弹性缩放与触感反馈，五模块采用独立状态保活切换（`saveState/restoreState`）。
+  - `FloatingMiniPlayerBar`：状态感知悬浮迷你播放横框，置于底栏正上方；只要存在活跃曲目（**播放或暂停状态**）即平滑升起，支持微缩进度条、播放/暂停、下一曲及点击展开全屏播放页。
+- **升级 CI 工作流**：`.github/workflows/android-ci.yml` 增加 `:app:assembleDebug` 构建与 Debug APK 自动归档。
+
+### 2. 当前累计已实现功能总览
+- [x] 多模块 Gradle 工程、版本目录与 GitHub Actions APK 自动构建
+- [x] 全链路结构化日志系统（Logcat + 本地 7 天轮转文件 + 内存流 + 自动脱敏）
+- [x] 独立网易云直连协议引擎（EAPI 加密 + 7 大领域 API）
+- [x] 加密 Cookie 持久化、偏好设置 DataStore 与 Room 本地数据库（账户/歌单/喜欢/历史/EQ/下载）
+- [x] MD3 封面动态取色引擎 + iOS 26 Liquid Glass 原生毛玻璃组件库
+- [x] 五大独立模块悬浮底栏 + 状态感知悬浮迷你播放横框框架
+- [ ] Media3 后台音频播放引擎、高潮点加载、10 段原生 EQ 音效与歌曲/封面下载器（阶段 3）
+- [ ] 五大业务模块完整页面与三合一账户登录（阶段 4）
+- [ ] 全屏沉浸播放页（封面↔左上角持久歌词切换、评论发评、音质/红心/二级音效菜单）与应用内调试台（阶段 5）
+
+### 3. 详细代码实现细节
+| 模块 | 关键文件 | 核心职责与设计细节 |
+| :--- | :--- | :--- |
+| `:core:datastore` | `AndroidEncryptedSessionStore.kt`, `UserPreferencesRepository.kt`, `DataStoreModule.kt` | 使用 AES256-GCM MasterKey 加密保存 Cookie JSON，读写锁保证线程安全；Hilt `@Singleton` 绑定至 `:core:ncm-api` 的 `SessionStore` 接口。 |
+| `:core:database` | `Entities.kt`, `Daos.kt`, `CloudMusicDatabase.kt` | `AccountDao.replacePlaylists()` 与 `replaceLikedTrackIds()` 使用 `@Transaction` 保证离线缓存原子刷新；`CustomEqPresetEntity` 以 CSV 存储 10 段频点增益并映射回 `EqPreset`。 |
+| `:core:designsystem` | `DynamicColorEngine.kt`, `CloudMusicTheme.kt`, `LiquidGlass.kt`, `CommonUi.kt` | `animateColorScheme()` 以 550ms 渐变平滑切换歌曲主题色；`LiquidGlassSurface` 叠加 `hazeEffect(blurRadius, noiseFactor)` 与双线性渐变高光边框。 |
+| `:app` | `CloudMusicApplication.kt`, `TopLevelDestination.kt`, `FloatingGlassBottomBar.kt`, `FloatingMiniPlayerBar.kt`, `CloudMusicAppRoot.kt` | `NavHost` 绑定 `Modifier.hazeSource(hazeState)`，使底层滚动列表实时穿透模糊于悬浮底栏与悬浮迷你播放横框之后。 |
+
+### 4. 下一步计划
+进入**阶段 3**：实现 `:core:audio`（Media3 `ExoPlayer` + `MediaLibraryService` 后台播放服务 + 队列/模式管理 + 音质切换回落 + 歌曲高潮点加载 + `DynamicsProcessing` 10 段原生 EQ/低音/环绕音效引擎）与 `:core:download`（歌曲多音质下载至 `Music/CloudMusicMD3` + 高清封面下载至系统相册）。
+
+---
+
+## v0.3.0 — 阶段 3：Media3 原生音频引擎、10 段 EQ 音效系统与歌曲/封面下载器（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **新增 `:core:audio` 原生播放与音效引擎模块**：
+  - `AudioModule`：基于 Media3 `ExoPlayer` + `OkHttpDataSource` 构建音频管线，配置 `USAGE_MEDIA` 音频焦点自动处理与耳机拔出自动暂停（`handleAudioBecomingNoisy`）。
+  - `CloudMusicPlaybackService`：继承 Media3 `MediaSessionService`，在 `AndroidManifest.xml` 中注册 `mediaPlayback` 前台服务，支持锁屏封面、通知栏播控与蓝牙线控。
+  - `AudioEffectsController`：基于 Android 原生 `DynamicsProcessing`（API 28+）实现**真 10 段参量均衡器（31Hz–16kHz）**，并叠加 `BassBoost` 低音增强与 `Virtualizer` 声场环绕，动态绑定至 ExoPlayer `audioSessionId`。
+  - `PlayerController`：统一维护 `PlayerState`、`LyricDocument` 与 `AudioEffectConfig` 响应式状态流；支持播放队列、列表循环/随机/单曲循环、**无缝音质热切换**（保持当前播放进度秒切音质）、切歌并行加载**高潮点（Chorus）与歌词**、优先命中本地已下载音频离线播放、自定义 EQ 预设保存。
+- **新增 `:core:download` 歌曲与高清封面下载器模块**：
+  - `MediaDownloadManager`：基于 Android Scoped Storage（`MediaStore` + `IS_PENDING` 原子写入）实现多音质歌曲下载至 `Music/CloudMusicMD3` 并落库 Room，支持实时下载进度流 `StateFlow`；同时实现高清原图封面一键保存至系统相册 `Pictures/CloudMusicMD3`。
+- **升级 `:app` 主入口**：
+  - `MainActivity` 接入 `PlayerController`，实时监听当前播放歌曲封面并通过 Coil 3 + `DynamicColorEngine` 异步提取主色，驱动全局 MD3 动态主题色随曲而变。
+
+### 2. 当前累计已实现功能总览
+- [x] 多模块 Gradle 工程与 GitHub Actions Debug APK 自动构建
+- [x] 全链路结构化日志系统（Logcat + 本地 7 天轮转文件 + 内存流 + 自动脱敏）
+- [x] 独立网易云直连协议引擎（EAPI 加密 + 7 大领域 API）
+- [x] 加密 Cookie 持久化、偏好设置 DataStore 与 Room 本地数据库
+- [x] MD3 封面实时动态取色主题 + iOS 26 Liquid Glass 原生毛玻璃组件库
+- [x] 悬浮五标签底栏 + 状态感知悬浮迷你播放横框
+- [x] Media3 后台播放服务、队列管理、无缝音质热切换、高潮点与歌词并行加载
+- [x] Android 原生 `DynamicsProcessing` 10 段均衡器 + 8 套预设音效 + 自定义 EQ 持久化
+- [x] 多音质歌曲下载（`Music/CloudMusicMD3`）与高清封面下载（`Pictures/CloudMusicMD3`）
+- [ ] 五大业务模块完整页面（推荐、精选、搜索含歌单内搜索、漫游、我的含三合一登录与全量账户资料）（阶段 4）
+- [ ] 全屏沉浸播放页（封面↔左上角持久歌词切换、高潮点进度条、评论发评、二级音效菜单）与应用内调试台（阶段 5）
+
+### 3. 详细代码实现细节
+| 模块 | 关键文件 | 核心职责与设计细节 |
+| :--- | :--- | :--- |
+| `:core:audio` | `fx/AudioEffectsController.kt` | 创建 10 频段 `DynamicsProcessing.Config`，在 `onAudioSessionIdChanged` 时安全绑定；支持 -12dB ~ +12dB 实时调节，异常时自动降级并写入 `core:audio:fx` 日志。 |
+| `:core:audio` | `service/CloudMusicPlaybackService.kt`, `di/AudioModule.kt` | 单例 `ExoPlayer` 由 Hilt 注入服务与控制器共享，保证前后台无缝衔接；`OkHttpDataSource` 携带网易云标准 Referer/UA 避免 CDN 403。 |
+| `:core:audio` | `PlayerController.kt` | `loadAndPlay()` 使用协程并发拉取 `fetchChorusSegments` 与 `fetchLyrics`，同时优先检查 `DownloadDao` 离线缓存；`setPreferredQuality()` 记录 `exoPlayer.currentPosition` 后无缝切换高音质流。 |
+| `:core:download` | `MediaDownloadManager.kt` | 采用 16KB 流式拷贝 + `IS_PENDING = 1 -> 0` 事务写入 `MediaStore`，失败自动清理残留占位文件；`downloadCoverImage()` 将封面直接写入系统相册。 |
+
+### 4. 下一步计划
+进入**阶段 4**：落地五大独立业务功能模块（`:feature:recommend`、`:feature:discover`、`:feature:search`、`:feature:roam`、`:feature:profile`），包含三合一登录、账户全量档案与持久化、歌单详情页 + 歌单内实时搜索、全网多维搜索与私人漫游 FM。
+
+---
+
+## v0.4.0 — 阶段 4：五大独立业务模块、三合一登录与全量账户持久化（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **新增 `:feature:recommend` 推荐模块与通用歌单详情页**：
+  - 实现每日推荐 Hero 卡片、专属雷达歌单、宝藏推荐歌单与每日精选单曲预览；
+  - 实现通用 `PlaylistDetailScreen`（兼容普通歌单、每日推荐 `-1L`、音乐网盘 `-2L`），内置**歌单内实时搜索栏**（按歌名/歌手/专辑本地瞬时筛选，不中断当前播放）。
+- **新增 `:feature:discover` 精选模块**：
+  - 实现官方排行榜横向卡片与 10 大场景分类筛选（`FilterChip`）+ 双列精选歌单网格。
+- **新增 `:feature:search` 全网搜索模块**：
+  - 实现热搜榜、输入防抖联想词、Room 持久化搜索历史（支持一键清空）以及「单曲 / 专辑 / 歌手 / 歌单」四维 Tab 搜索。
+- **新增 `:feature:roam` 私人漫游模块**：
+  - 实现沉浸式流光背景私人 FM 卡片，支持自动续拉歌单队列、不喜欢（移入垃圾桶）、账户级红心喜欢与播控切换。
+- **新增 `:feature:profile` 我的与账户中心模块**：
+  - 实现 Offline-First `AccountRepository`：启动即读 Room 本地缓存，后台静默同步全量账户档案、歌单与喜欢列表；
+  - 实现三合一登录弹窗：官方 App 扫码登录（ZXing 本地渲染二维码 + 2 秒轮询自动登录）、手机号 + 短信验证码登录（含 60 秒倒计时）、手动导入 Cookie 校验登录；
+  - 完整展示用户头像、昵称、**黑胶 VIP 专属徽章**（仅 VIP 显示）、等级 `Lv.X`、关注数、粉丝数、听歌总时长、我喜欢的音乐、专属每日推荐、音乐网盘、本地已下载数量及全部自建/收藏歌单。
+- **接入 `:app` 路由总装**：
+  - 悬浮液态玻璃五标签底栏（**推荐｜精选｜搜索｜漫游｜我的**）全部接入真实独立业务模块，并支持无缝跳转至带歌单内搜索的 `PlaylistDetailScreen`。
+
+### 2. 当前累计已实现功能总览
+- [x] Gradle 多模块工程、日志系统、独立 EAPI 协议内核
+- [x] 加密 Cookie 持久化、Room 数据库与 MD3 × iOS 26 液态毛玻璃设计系统
+- [x] Media3 后台音频引擎、10 段原生 EQ 音效、高潮点与歌词加载、歌曲/封面下载器
+- [x] 推荐模块（每日推荐、雷达歌单、推荐歌单）
+- [x] 精选模块（官方排行榜、分类筛选精选歌单）
+- [x] 搜索模块（全网多维搜索 + 歌单内实时搜索）
+- [x] 漫游模块（私人漫游 FM、不喜欢、账户红心）
+- [x] 我的模块（扫码/验证码/Cookie 三合一登录、全量账户数据持久化、VIP/等级/关注/粉丝/听歌时长/网盘/歌单）
+- [ ] 全屏沉浸播放页（封面↔左上角持久歌词同屏形变、高潮点进度条、一级界面音质/红心/下载/评论发评、二级菜单下载封面/10段调音效/预设音效）与应用内开发者调试日志台（阶段 5）
+
+### 3. 详细代码实现细节
+| 模块 | 关键文件 | 核心职责与设计细节 |
+| :--- | :--- | :--- |
+| `:feature:recommend` | `RecommendViewModel.kt`, `RecommendScreen.kt` | `PlaylistDetailUiState.filteredTracks` 在内存内对歌单做无感过滤；点击筛选结果仍将完整歌单传入 `PlayerController` 保持队列连续性。 |
+| `:feature:discover` | `DiscoverViewModel.kt`, `DiscoverScreen.kt` | 并发拉取官方排行榜与分类歌单；分类切换时仅刷新歌单网格不重载榜单。 |
+| `:feature:search` | `SearchViewModel.kt`, `SearchScreen.kt` | 输入联想内置 250ms 防抖协程；搜索提交同步写入 `SearchHistoryDao`。 |
+| `:feature:roam` | `RoamViewModel.kt`, `RoamScreen.kt` | 队列剩余 ≤ 2 首时后台静默预加载下一批 FM 曲目，保持漫游不断流。 |
+| `:feature:profile` | `AccountRepository.kt`, `ProfileViewModel.kt`, `ProfileScreen.kt` | `AccountRepository.toggleTrackLike()` 采用乐观更新 + Room 同步 + 失败回滚；`ProfileViewModel` 使用 `ZXing QRCodeWriter` 在 `Dispatchers.Default` 生成二维码 `Bitmap`。 |
+
+### 4. 下一步计划
+进入最终阶段 **阶段 5**：实现 `:feature:player`（全屏沉浸播放界面：大封面主导、高潮点发光进度条、点击封面/空白处同屏内封面平滑收缩至左上角持久停靠并展开同步歌词、一级界面音质切换/账户级喜欢/下载歌曲/评论区与应用内发表评论、二级菜单下载高清封面/10段原生调音效/预设音效库）与 `:feature:devtools`（应用内实时日志调试台，支持按模块与级别过滤、关键字检索、一键复制/分享 `.log` 文件）。
+
+---
+
+## v0.5.0 — 阶段 5：全屏沉浸播放界面、二级音效与评论系统、应用内调试日志台（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **新增 `:feature:player` 全屏沉浸播放界面模块**：
+  - **封面主导 ↔ 左上角持久停靠 + 歌词同屏无缝切换**：基于 Compose `SharedTransitionLayout` + `spring()` 物理动效，点击封面或播放界面空白区域，封面在同一界面内平滑收缩并持久固定于左上角，下方展开逐行/翻译同步歌词（支持点击任意歌词跳转进度），再次点击平滑回归大封面态。
+  - **高潮点（Chorus）发光进度条与完整播控**：在进度条轨道上绘制歌曲高潮片段高亮标记，提供「✦ 跳转高潮」一键直达入口；集成上一曲、播放/暂停、下一曲、顺序/随机/单曲循环切换与播放队列抽屉。
+  - **一级界面直达交互**：账户级红心喜欢（直连网易云账户并同步 Room）、音质无缝热切换弹窗、歌曲下载、歌曲评论区弹窗（支持推荐/最热/最新排序、点赞、楼层回复及**应用内直接发表评论与回复**）。
+  - **二级菜单实用工具**：一键下载高清歌曲封面至系统相册（`Pictures/CloudMusicMD3`）、10 段原生参量均衡器调节（31Hz–16kHz + 重低音 + 3D 环绕声场）、8 套内置预设音效一键应用与自定义音效持久化保存。
+- **新增 `:feature:devtools` 应用内开发者调试日志台**：
+  - 实时订阅 `CloudLogger.memorySink.entries`，支持按日志级别（`DEBUG/INFO/WARN/ERROR`）与模块 Tag/关键字筛选、一键复制、清空以及通过系统 Share Sheet 导出日志文本。
+- **完成 `:app` 全链路总装**：
+  - 悬浮迷你播放横框点击平滑弹出 `FullPlayerScreen` 全屏覆盖层；「我的」右上角调试图标直达 `DevToolsScreen`。
+
+### 2. 当前累计已实现功能总览（全部 5 个阶段已完成）
+- [x] 多模块 Gradle 工程与 GitHub Actions 自动构建 Debug APK
+- [x] 全链路结构化日志系统（Logcat + 本地 7 天文件轮转 + 应用内实时调试台 + 自动脱敏）
+- [x] 独立实现的网易云直连协议引擎（EAPI 加密，零第三方服务器，7 大领域 API）
+- [x] 三合一登录（扫码 / 手机验证码 / 导入 Cookie）与全量账户数据持久化（VIP 徽章、等级、听歌总时长、关注/粉丝、喜欢、歌单、音乐网盘）
+- [x] MD3 封面实时动态取色 + iOS 26 Liquid Glass 原生毛玻璃视觉体系
+- [x] 悬浮液态玻璃五标签底栏（推荐｜精选｜搜索｜漫游｜我的）互不干扰保活切换 + 状态感知悬浮迷你播放横框
+- [x] 全网多维搜索 + 歌单内实时搜索
+- [x] Media3 后台播放服务、高潮点进度条、无缝音质热切换、10 段原生 `DynamicsProcessing` EQ 与预设音效
+- [x] 沉浸播放页（封面 ↔ 左上角持久封面 + 同步歌词）、账户级喜欢、评论区与应用内发评、歌曲下载与高清封面下载
+
+### 3. 详细代码实现细节
+| 模块 | 关键文件 | 核心职责与设计细节 |
+| :--- | :--- | :--- |
+| `:feature:player` | `PlayerViewModel.kt`, `FullPlayerScreen.kt`, `PlayerSheets.kt` | 使用 `SharedTransitionLayout` 共享键 `"album_cover"` 实现封面大尺寸与左上角 `56.dp` 持久小图之间的弹性形变；`ChorusProgressSection` 通过 `Canvas` 在 `Slider` 底层绘制高潮点区间；`CommentsSheetContent` 底部内置发评/回复输入框。 |
+| `:feature:devtools` | `DevToolsScreen.kt` | 倒序展示实时日志流，按级别着色（`ERROR` 红、`WARN` 黄、`INFO` 蓝、`DEBUG` 绿），调用 `CloudLogger.memorySink.exportAsText()` 实现一键复制与系统分享导出。 |
+| `:app` | `CloudMusicAppRoot.kt` | 将 `FullPlayerScreen` 作为顶层 `AnimatedVisibility` 垂直滑入覆盖层挂载，确保展开/收起播放页时不破坏底层五大模块的滚动位置与导航栈。 |
+
+### 4. 构建与真机验证指引
+- **方式 A（Android Studio 本地编译）**：直接用 Android Studio Ladybug+ 打开 `/storage/emulated/0/Download/Cloudmusic1/`，等待 Gradle Sync 后运行 `:app` 即可。
+- **方式 B（GitHub Actions 云端自动出包）**：将目录推送至 GitHub 仓库，`.github/workflows/android-ci.yml` 将自动执行 JVM 单元测试并编译产出 `cloudmusic-md3-debug-apk` 可直接下载安装至 Android 10–15 真机。
+
+---
+
+## v0.5.1 — 本地真机首次全量编译通过（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **修复 3 处全模块联编问题并成功产出 Debug APK**：
+  - `core/ncm-api/build.gradle.kts`：将 `okhttp` 由 `implementation` 调整为 `api`，解决 `:core:datastore` 构造 `NcmClient` 默认参数时的类路径可见性问题。
+  - `core/designsystem/.../LiquidGlass.kt` 与 `app/.../CloudMusicAppRoot.kt`：适配已锁定版本 `Haze 1.1.1` 的 `haze()` 与 `hazeChild()` 修饰符签名。
+  - `core/audio/.../PlayerController.kt`：将跨模块 `state.currentTrack` 提取为局部变量后再判空调用，消除 Kotlin 跨模块属性智能转换限制。
+- **手机本地 Termux 原生编译打通**：配置北外镜像源 `openjdk-17` + 原生 ARM64 `aapt2` + Gradle 8.11.1 + Android SDK 35，305 个构建任务全部通过，产出 **69 MB** 的 `CloudMusicMD3-debug.apk`。
+
+---
+
+## v0.6.0 — 根治全部闪退 + iOS 26 液态玻璃底栏与全站视觉动效重构（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **彻底修复三大闪退根因**：
+  1. **点击「漫游」「我的」闪退**：根因是页面内卡片在 `NavHost`（已挂载 `Modifier.haze(hazeState)`）内部再次调用 `LiquidGlassSurface`（即 `hazeChild(hazeState)`），触发 Haze 自引用递归崩溃。已拆分出零递归的 `FrostedCard` 供页面内使用，真实 `hazeChild` 仅作用于外层悬浮底栏与悬浮迷你播放横框。
+  2. **听歌约 5 秒后闪退**：根因是在未绑定 `MediaController` 时直接调用 `startForegroundService()` 启动 `MediaSessionService`，在 Android 12–15 上触发 `ForegroundServiceDidNotStartInTimeException`。已移除不安全的裸启动调用，确保播放稳定持久。
+  3. **硬件位图取色潜在崩溃 + 崩溃日志落盘**：`MainActivity` 对 Coil 解码的 `HARDWARE` 位图做 `ARGB_8888` 安全拷贝后再取色；`CloudMusicApplication` 挂载全局未捕获异常处理器，发生异常自动保存 `last_crash.log`。
+- **修复深色模式黑字不可见与歌单圆角裁字**：
+  - `CloudMusicAppRoot` 根部包裹 `Surface(color = background, contentColor = onBackground)`，彻底解决歌单详情页标题、返回键及刷新按钮变黑的问题；
+  - `PlaylistCoverCard` 移除外层 `Column` 圆角裁剪（仅裁剪封面图），彻底解决歌单标题被圆角遮挡问题，并新增封面右上角磨砂播放量角标与 `bounceClick` 弹性按压动效。
+- **重塑 iOS 26 真通透液态毛玻璃悬浮底栏与迷你播放横框**：
+  - 底栏大幅收窄居中（最大宽度 `316.dp`），底色由浑浊的 62% 灰降为 **22% 晶体通透着色 + 34dp 实时高斯模糊 + 镜面高光折射描边**，激活态改为液态玻璃内透镜（Liquid Lens）替代生硬色块。
+- **全面提升推荐页、精选页、歌单详情页与搜索页质感**：
+  - **推荐页**：升级为「每日推荐（日历卡片）+ 私人漫游」双列 Bento Hero 卡片 + 专属/宝藏歌单轮播 + 无需登录即可播放的「新歌速递」（新增 `/api/personalized/newsong`）+ 双列精选歌单网格，消除底部大片空白；
+  - **精选页**：移除廉价大色块榜单，改版为精致横向磨砂风向榜卡片 + 分类精选网格；
+  - **歌单详情页**：新增顶部高斯模糊全幅封面背景渐变；
+  - **搜索页**：补齐 `/api/search/hot` 兜底与 `/api/search/defaultkeyword/get` 动态热词占位，热搜升级为双列磨砂卡片榜单（Top 3 高亮排名）。
+
+---
+
+## v0.7.0 — 全方位交互打磨、性能去卡顿、设置中心、他人/歌手主页与无爆音 EQ（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **性能去卡顿**：`MainActivity` 改为仅订阅 `coverUrl`（`distinctUntilChanged`），`FloatingMiniPlayerBar` 独立局部订阅播放进度，彻底避免每 200ms 播放进度触发整棵页面树与 Haze 重绘；同时优化 Haze 模糊半径与噪点参数提升高刷帧率。
+- **黄金比例（$\phi \approx 1.618$）悬浮底栏与烟熏毛玻璃**：底栏与迷你播放横框宽度按 $1/\sqrt{\phi} \approx 78.6\%$、高度 `60dp`、65% 烟熏毛玻璃通透度重新精调，彻底解决底层文字透穿干扰问题。
+- **漫游页自动隐藏悬浮迷你播放条**：漫游本身即沉浸播控页，不再底部叠加多余横框。
+- **本地下载中心 + 下载音质 + 同步下载离线歌词**：打通「我的 → 本地已下载」完整页面，支持独立选择下载音质、下载歌曲时同步落库离线歌词（Room v2），断网播放依然完整显示同步歌词。
+- **修复播放页空白区误跳歌词 & 侧滑返回直接退应用**：
+  - 封面态下仅点击封面本身切入歌词，点击空白区域不再误触；歌词态点击左上角封面行平滑回归；
+  - 接入 `BackHandler(enabled = showFullPlayer)`，手机侧边栏返回手势平滑收起播放页。
+- **无爆音 10 段均衡器**：移除标题下的多余引擎副标题，并将 `DynamicsProcessing` 保持常开 + 120ms 8 步平滑斜坡过渡增益，彻底消除开关 EQ 时的爆音。
+- **全新评论区（对标官方深色样式 + 无限滚动翻页）**：实现 `评论(N)` + `推荐/最热/最新` 下划线切换、头像/昵称直达他人主页、无限上拉自动分页加载、底部圆角发评栏。
+- **歌单右上角搜索与筛选排序**：歌单内搜索收归右上角动画展开，新增「全部 / 免费可播 / VIP 专属」筛选与「默认 / 按歌名 / 按歌手」排序。
+- **他人主页 & 歌手主页 & 搜索用户**：搜索新增「用户」Tab；支持从评论区/搜索进入他人主页，从播放页二级菜单/歌手名/搜索进入歌手主页听其热门歌曲。
+- **完整设置中心（含自定义开屏图片）**：支持系统相册选取并预览自定义开屏图片（冷启动 1.5s 渐隐展示）、深浅/系统主题切换、封面动态取色开关、播放/下载音质、自动保存歌词、一键清缓存与调试日志台入口。
+- **全站 Spring 动效升级**：歌单/歌手/用户/下载/设置页全面接入弹性滑动缩放转场与列表 `animateItem()` 动效。
+
+---
+
+## v0.8.0 — 动效物理引擎重构、评论楼层与无限翻页、歌手专辑页与播放/歌单交互精修（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **封面与歌词 100% 触控隔离**：封面态下点击封面或任意空白区域均可切入歌词，且在切入/切出过渡动画期间（`transition.isRunning`）自动锁定歌词行点击，彻底杜绝封面页误触跳转歌词进度。
+- **高端 Q 弹物理动效体系（`MotionSpecs.kt`）**：
+  - 所有按压缩放升级为纯 GPU `graphicsLayer`（零重新布局、不掉帧）；
+  - 悬浮底栏升级为**物理滑行液态透镜**（`lensGlideSpring` 在 5 个标签间弹性滑移）；
+  - 全站二级页（歌单/歌手/专辑/用户/下载/设置）升级为 **iOS/MD3 视差弹性滑动转场**（入场右侧滑入 + 出场 `-20%` 视差微缩）；
+  - 播放页封面新增播放/暂停弹性呼吸缩放（暂停微缩至 `0.90f`，播放 Q 弹回弹至 `1.0f`）。
+- **底栏宽于歌栏的阶梯比例**：底栏宽度调整为 `86%`（最大 `344dp`），上方迷你歌栏收窄为 `72%`（最大 `286dp`），层次更协调。
+- **修复部分歌手主页空白**：`AccountApi.fetchArtistDetail` 新增 `/api/artist/head/info/get` 与 `/api/v1/artist/songs` 双重兜底，并增加加载失败重试按钮。
+- **新增歌手专辑页与专辑详情页**：歌手主页新增「热门单曲 / 专辑」双 Tab（接入 `/api/artist/albums/{id}`），点击任意专辑（及搜索页专辑结果）均可进入 `AlbumDetailScreen`（接入 `/api/v1/album/{id}`）完整收听。
+- **彻底修复评论无限翻页与楼层回复展开**：
+  - 补齐 `/api/v2/resource/comments` 的 `cursor` 分页参数（含 `normalHot#offset`），评论面板启用 `skipPartiallyExpanded = true` 全高展开，支持顺畅无限上拉加载全部评论；
+  - 接入 `/api/resource/comment/floor/get`，点击「── 展开 N 条回复 ›」可进入楼层回复页查看全部回复、继续翻页并直接回复楼主。
+- **修复歌单进播放页返回直接退出歌单**：将 `BackHandler` 移入位于 `NavHost` 之后的 `FullPlayerScreen` 内部（利用 Compose LIFO 优先级），侧滑返回仅收起播放页，完整保留底层歌单状态。
+
+---
+
+## v0.9.0 — 漫游直变完整播放器、多歌手拆分、iOS 打开应用缩放动效与自定义下载目录（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **漫游页升级为直接完整的歌曲播放界面**：内置封面 ↔ 左上角持久封面 + 同步歌词切换、实时可拖拽进度条、不喜欢/红心/播放暂停/下一曲以及右上角直达完整评论与音效面板。
+- **彻底解决多歌手合并导致的歌手主页空白**：
+  - 本地离线下载曲目落库 `artistsJson`（Room v3），完整保留每位独立歌手的真实 ID 与名字；
+  - 播放页点击多歌手名称弹出**多歌手选择弹窗**（单歌手直跳，多歌手逐一可选），二级菜单过滤无效 ID 并列出每位独立歌手。
+- **歌单 & 专辑接入 iOS 打开应用式缩放弹出动效**：入场从 `0.72f` 弹性放大绽放（背景同步微放 `1.06f` 淡出），退场利落缩放回收。
+- **自定义下载文件夹 + 净化下载页**：
+  - 设置页新增基于 Android SAF (`OpenDocumentTree`) 的**下载保存文件夹选择器**（支持持久化读写授权与恢复默认）；
+  - 「本地已下载」页面彻底移除顶部设置卡片，专注简洁的离线曲库管理。
+- **修复点击当前正在播放歌曲从头重播**：`PlayerController.playTracks()` 命中当前活跃曲目时保留当前播放进度（暂停态则续播，播放态不打断）。
+- **二级回复点赞 + 防误划关闭**：楼层回复每条评论新增可点赞按钮与实时点赞数；评论区与回复页关闭下滑误触隐藏（`confirmValueChange`），顶部新增明确关闭按钮 `✕`。
+
+---
+
+## v1.0.0 — 漫游与播放页完全统一、iOS 开合缩放动效、自定义 MD3 主题色与开屏图修复（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **歌单/专辑进出双向 iOS 打开应用缩放动效**：重构 `NavHost` 的 `exitTransition` 与 `popEnterTransition` 判断，点击进入歌单/专辑时页面从 `0.55f` 丝滑放大绽放（`360ms`，底页同步微放至 `1.14f` 淡出），退出歌单/专辑时双向反向缩放回收，观感清晰丝滑。
+- **二级菜单多歌手精简合并**：2 位及以上合作歌手时，二级菜单仅显示 1 条简洁的「查看歌手（共 N 位）」，点击弹出独立歌手选择弹窗，不再拉长菜单。
+- **漫游页与普通播放界面 100% 一模一样**：`FullPlayerScreen` 新增 `isRoamMode` 模式并直接驱动「漫游」Tab，完整拥有封面↔左上角歌词切换、高潮点进度条、账户红心、音质切换、下载、评论区与楼层回复、10 段 EQ 音效、二级菜单以及 FM 不喜欢/切歌。
+- **彻底修复自定义开屏图不显示的竞态 Bug**：`MainActivity` 改为等待 DataStore 真实配置发射（`initialValue = null`）后再判定开屏倒计时（展示 1.6 秒并支持右上角「跳过」），不再被首帧空值提前关闭。
+- **新增 MD3 自定义主题色选择器**：设置 → 外观与个性化新增 10 套精选 Material You 主题色块（云音乐红/樱花粉/极光紫/星辰靛/晴空蓝/薄荷青/森野绿/琥珀金/落日橙/雾霭灰），支持在「封面动态取色」与「自选固定 MD3 主题色」间一键自由切换。
+
+---
+
+## v1.1.0 — 自定义应用图标、原生媒体通知栏卡片、加宽歌栏与歌手弹窗头像（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **应用桌面图标替换**：将项目根目录中的 `knockout-1797601232209.png` 接入 `mipmap-xxxhdpi/ic_launcher.png` 与 `ic_launcher_round.png`，并在 `AndroidManifest.xml` 中正式启用。
+- **启用原生 Android 媒体通知栏卡片与锁屏播控**：
+  - `PlayerController` 通过 Media3 标准 `MediaController.Builder(context, SessionToken)` 安全绑定至 `CloudMusicPlaybackService`（无 `ForegroundServiceDidNotStartInTimeException` 风险），播放时自动在系统通知栏与锁屏展示带封面、进度条、切歌、暂停的原生媒体卡片，点击卡片直达应用；
+  - `MainActivity` 在 Android 13+（API 33+）启动时自动申请 `POST_NOTIFICATIONS` 通知权限。
+- **加宽悬浮迷你歌栏**：`FloatingMiniPlayerBar` 宽度由 `72% (286dp)` 扩充至 `81% (322dp)`，歌名与歌手展示更舒展，同时仍略窄于下方 `86% (344dp)` 底栏保持阶梯美感。
+- **歌手选择弹窗展示真实歌手头像**：`PlayerViewModel` 新增 `resolveArtistAvatars()` 异步懒加载并缓存每位歌手的真实头像，`ArtistPickerSheetContent` 以圆形头像展示每位合作歌手。
+
+---
+
+## v1.2.0 — 动效引擎彻底重构、全量 Release ART 优化与设置化动效控制（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **根治卡顿与「首次动画吞帧」**：
+  - 改用 **`assembleRelease`（非 Debuggable，以调试签名兼容无缝覆盖安装）**：开启 Android ART AOT 原生编译与 Compose Release 运行时，彻底消除 Debug 模式首次进入页面时 JIT 编译耗时吃掉整段动画的顽疾，**首次点击即丝滑满帧**；
+  - `CloudMusicAppRoot` 仅在悬浮玻璃栏可见且未展开全屏播放页时挂载 `Modifier.haze()`，并把模糊半径优化为 GPU 友好的 `16dp`；
+  - `PlaylistDetailScreen` 顶部模糊头图改为先以 `120px` 解码再做 `18dp` 模糊，GPU 模糊开销降低两个数量级。
+- **彻底重构动效模块（`MotionConfig` + `LocalMotionConfig`）**：
+  - 引入 Apple 风格五次缓出曲线 `CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)`，默认启用**「优雅舒缓（1.35x）」**节奏（约 450–520ms），进出歌单的 iOS 缩放、底栏透镜滑行、播放页弹入均优雅舒展、肉眼清晰可赏。
+- **设置中心新增「动效与流畅度」完整配置面板**：
+  - **动画节奏**：优雅舒缓 / 标准灵动 / 疾速轻快 / 精简极速（实时生效，无需重启）；
+  - **歌单/专辑打开动效**：iOS 应用缩放 / 视差弹性滑移 / 柔和淡入；
+  - **实时液态毛玻璃模糊开关**：支持关闭实时模糊换取极致高刷省电体验；
+  - **Q 弹按压缩放反馈开关**。
+
+---
+
+## v1.3.0 — 纯正 Google Material Design 3 回归、通知栏下一曲与搜索热词回车直搜（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **全面回归纯正 Google Material Design 3（Material You）**：
+  - 彻底移除 iOS 毛玻璃与 Haze 实时模糊，悬浮底栏、悬浮迷你歌栏与全站卡片统一采用标准 MD3 Tonal Elevation 容器（`surfaceContainerHigh` / `surfaceContainerLow`）与 `secondaryContainer` 滑行指示胶囊，深浅主题自适应、零 GPU 模糊开销，流畅度拉满。
+- **修复通知栏与锁屏媒体卡片无法点击「下一首」**：
+  - `CloudMusicPlaybackService` 通过 Media3 `ForwardingPlayer` 完整向系统声明 `COMMAND_SEEK_TO_NEXT` 与 `COMMAND_SEEK_TO_PREVIOUS` 并将回调直连至 `PlayerController.skipNext()` / `skipPrevious()`，通知栏与锁屏卡片完整展示「上一首 / 播放暂停 / 下一首」并即时生效。
+- **修复搜索输入框热词占位回车无法搜索**：
+  - `SearchViewModel.submitSearch()` 在输入为空时自动回落使用当前热词推荐（如 `Episode 33`），同时回车/搜索键自动收起软键盘并立刻出结果。
+- **固化最优动效配置并精简设置页**：
+  - 移除设置中的「动效与流畅度」卡片，永久固化为您选定的「标准灵动节奏 + 视差弹性滑移 + Q 弹按压缩放反馈」。
+
+---
+
+## v1.3.1 — 彻底移除突兀白边，精调纯正 MD3 Tonal Surface 阶梯（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+- **全面移除所有卡片、底栏、歌栏与封面的残留白边**：按照 Google Material Design 3 官方规范，Filled/Elevated 卡片与悬浮导航栏完全取消描边（`border = null`）。
+- **重调纯正 MD3 Tonal Surface 阶梯**：拉大 `background` → `surfaceContainerLow` → `surfaceContainer` → `surfaceContainerHigh` → `surfaceContainerHighest` 的温润色调与明度层级（带主色微染），无需任何边框即可呈现干净高级的原生 Material You 层次感。
+
+
+---
+
+## v0.1 — 封面高清修复、逐字歌词与罗马音/粤语注音、网盘上传与容量、可预览进度条样式及听歌统计校准（2026-12-18）
+
+### 1. 本次更新内容（Changelog）
+1. **彻底修复歌单与封面图片模糊问题**：
+   - `JsonParsers.normalizeHttps()` 自动剥离网易云接口附带的低清 `?param=140y140` / `?param=200y200` 缩略图参数；
+   - `:core:designsystem` 新增 `sizedNcmImageUrl(url, sizePx)` 工具，按场景精准请求网易云 CDN 高清图（歌单卡片 `600×600`、播放页大封面 `1080×1080`、歌单头图 `480×480`、歌曲列表 `240×240`），并配合 Coil `crossfade(true)` 呈现清晰锐利的视觉质感。
+2. **逐字变亮歌词（YRC Karaoke）+ 播放页一级罗马音 / 粤语注音开关**：
+   - `:core:model` 扩展 `LyricWord`、`LyricLine.words`、`LyricDocument.hasRomanization`、`LyricDocument.isVerbatim`；
+   - `SongAndLyricApi` & `LyricParser` 完整解析 `/api/song/lyric/v1` 返回的 `yrc`（逐字时间戳）、`ytlrc`/`tlyric`（翻译）与 `yromalrc`/`romalrc`（日语罗马音 / 粤语注音）；对无 `yrc` 的纯 `lrc` 曲目自动生成字符级平滑时间轴，全曲库实现流畅逐字扫光变亮；
+   - `PlayerController` 播放进度轮询提速至 `60ms`，歌词逐字变亮更丝滑；
+   - `FullPlayerScreen` 一级操作栏与歌词顶部均新增「**音**（罗马音/粤语注音）」与「**译**（中文翻译）」胶囊开关，罗马音优雅悬浮于原歌词上方并随当前句进度同步点亮，状态持久化至 DataStore。
+3. **安全合规的单曲音乐网盘上传（含歌词）+ 容量可视化**：
+   - `AccountApi.uploadSingleCloudTrack()` 通过 `Mutex` 严格串行化单曲上传，校验音频格式与大小上限（≤ 180 MB），完整遵循网易云官方 PC 客户端协议（MD5 秒传校验 → NOS 令牌 → LBS 节点探测 + 规范 `$bucket/$encodedKey` 直传 → 写入元信息 → 发布云盘 → 可选 `/api/cloud/lyric/update` 绑定本地 `.lrc` 歌词）；
+   - 网盘详情页新增 `CloudDiskQuotaCard` 展示「已用容量 / 总容量」与 MD3 进度条，并在右下角提供仅限网盘页显示的纯正 MD3 无字圆形悬浮球（FAB），点击弹出单曲上传表单（自动读取音频标签 + 支持附加 `.lrc` 歌词）。
+4. **顶部灵动岛式胶囊提示（Top Dynamic Pill）+ 播放进度条样式预览**：
+   - `:core:designsystem` 新增全局 `TopDynamicPillHost` 与 `DynamicIslandNotifier`，歌曲开始下载、下载完成、高清封面保存、网盘开始上传与上传完成均从屏幕顶部以 Q 弹动效滑落胶囊提示（同时后台保留系统下载通知），彻底告别底部弹窗遮挡；
+   - `:core:designsystem` 新增共享组件 `Md3MusicProgressBar`，提供 3 套纯正 MD3 风格：**经典胶囊（CAPSULE）**、**极简细线（MINIMAL）**、**律动柱状（EQUALIZER）**，保留高潮区间段高亮显示（使用当前 MD3 主题色）；
+   - `SettingsScreen` 内置动态实时预览卡片，歌词「音 / 译」开关收敛至歌词页顶部并静默切换。
+5. **校准「我的」页面听歌数据**：
+   - 移除 `AccountApi` 中用 `listenSongs * 210` 虚构的估算时长，改为精准读取网易云真实返回的 `listenSongs`（累计听歌首数，与官方客户端完全一致；若服务端提供真实 `listenTime` 则自动切换显示真实时长）。
+6. **版本重置为 `v0.1`**：
+   - `app/build.gradle.kts` 更新为 `versionCode = 1`、`versionName = "0.1"`，设置页关于信息同步为 `v0.1`。
+
+### 2. 当前累计完整能力一览
+- **设计语言**：纯正 Google Material Design 3（Material You），支持封面实时动态取色与 10 套自选主题色、4 种可预览播放进度条样式、自定义开屏图片。
+- **核心播放**：Media3/ExoPlayer 后台播放、原生系统通知栏与锁屏播控（上一首/播放暂停/下一首）、高潮点标记与一键跳转、逐字变亮歌词 + 罗马音/粤语注音 + 中文翻译、多音质无缝热切换、无爆音 10 段 EQ 与自定义音效预设。
+- **账户与内容**：扫码/验证码/Cookie 登录、Room + 加密存储持久化、每日推荐、精选广场、全网搜索（单曲/歌单/歌手/专辑/用户）与歌单内搜索筛选、歌手主页（热门歌曲+专辑）、他人主页、歌曲评论与楼层回复点赞、本地下载（含离线歌词与自定义 SAF 目录）、音乐网盘容量查看与本地音频上传。
+
+### 3. 代码清理与正式更名（CloudMaterial v0.1）
+- 应用名称正式更名为 **`CloudMaterial`**（`app_name` 与设置关于页同步更新）。
+- 彻底移除已废弃的 `dev.chrisbanes.haze` 依赖与全部残留引用（`LocalHazeState`、`HazeState` 等），精简 APK 依赖树。
+- 删除已废弃的独立漫游页 `RoamScreen.kt`、废弃的动画设置选项死代码（`UserPreferencesRepository`、`SettingsViewModel`、`MotionSpecs` 死分支）、未调用冗余方法及全部未使用的 `import`。

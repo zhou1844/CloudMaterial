@@ -1,0 +1,478 @@
+package com.cloudmusic.md3.feature.profile
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import com.cloudmusic.md3.core.designsystem.components.FrostedCard
+import com.cloudmusic.md3.core.designsystem.components.SectionHeader
+import com.cloudmusic.md3.core.designsystem.components.VipBadgePill
+import com.cloudmusic.md3.core.model.UserProfile
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProfileScreen(
+    onOpenPlaylist: (Long) -> Unit,
+    onOpenDailyRecommend: () -> Unit,
+    onOpenCloudDisk: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenDevTools: () -> Unit,
+    viewModel: ProfileViewModel = hiltViewModel()
+) {
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val downloadCount by viewModel.downloadCount.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val loginState by viewModel.loginState.collectAsStateWithLifecycle()
+
+    val likedPlaylist = playlists.firstOrNull { it.isLikedPlaylist }
+    val otherPlaylists = playlists.filterNot { it.isLikedPlaylist }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 168.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "我的",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Row {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "设置")
+                    }
+                    IconButton(onClick = onOpenDevTools) {
+                        Icon(Icons.Rounded.BugReport, contentDescription = "调试日志")
+                    }
+                    if (profile != null) {
+                        IconButton(onClick = { viewModel.refreshAccount() }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "同步账户")
+                        }
+                        IconButton(onClick = { viewModel.logout() }) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "退出登录")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Account Card
+        item {
+            if (profile == null) {
+                LoggedOutBanner(
+                    onLoginClick = { viewModel.openLoginSheet() },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            } else {
+                AccountProfileCard(
+                    profile = profile!!,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // Quick Entry Grid (我喜欢的音乐 / 每日推荐 / 音乐网盘 / 本地下载)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickFeatureTile(
+                    icon = Icons.Rounded.Favorite,
+                    iconTint = Color(0xFFFF4D6D),
+                    title = "我喜欢的音乐",
+                    subtitle = likedPlaylist?.let { "${it.trackCount} 首" } ?: "登录后同步",
+                    onClick = {
+                        if (likedPlaylist != null) onOpenPlaylist(likedPlaylist.id)
+                        else viewModel.openLoginSheet()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                QuickFeatureTile(
+                    icon = Icons.Rounded.Today,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    title = "专属每日推荐",
+                    subtitle = "每日定制",
+                    onClick = {
+                        if (profile != null) onOpenDailyRecommend() else viewModel.openLoginSheet()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickFeatureTile(
+                    icon = Icons.Rounded.Cloud,
+                    iconTint = Color(0xFF42A5F5),
+                    title = "音乐网盘",
+                    subtitle = "云端曲库",
+                    onClick = {
+                        if (profile != null) onOpenCloudDisk() else viewModel.openLoginSheet()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                QuickFeatureTile(
+                    icon = Icons.Rounded.DownloadDone,
+                    iconTint = Color(0xFF66BB6A),
+                    title = "本地已下载",
+                    subtitle = "$downloadCount 首离线",
+                    onClick = onOpenDownloads,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (otherPlaylists.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(10.dp))
+                SectionHeader(title = "我的歌单", subtitle = "创建与收藏共 ${otherPlaylists.size} 个")
+            }
+            items(otherPlaylists, key = { it.id }) { pl ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenPlaylist(pl.id) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AsyncImage(
+                        model = pl.coverUrl,
+                        contentDescription = pl.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${pl.trackCount} 首 · ${pl.creatorName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (loginState.showLoginSheet) {
+        ModalBottomSheet(onDismissRequest = { viewModel.closeLoginSheet() }) {
+            LoginSheetContent(
+                state = loginState,
+                onRefreshQr = { viewModel.startQrLogin() },
+                onSendSms = { viewModel.sendSmsCode(it) },
+                onLoginSms = { phone, code -> viewModel.loginWithSms(phone, code) },
+                onLoginCookie = { viewModel.loginWithCookie(it) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoggedOutBanner(
+    onLoginClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FrostedCard(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text("登录网易云音乐账号", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "支持官方 App 扫码、手机验证码与 Cookie 导入，登录后自动持久化同步 VIP 状态、歌单、喜欢的音乐、网盘与听歌记录。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = onLoginClick) {
+                Text("立即登录")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountProfileCard(
+    profile: UserProfile,
+    isRefreshing: Boolean,
+    modifier: Modifier = Modifier
+) {
+    FrostedCard(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                    model = profile.avatarUrl,
+                    contentDescription = profile.nickname,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(66.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = profile.nickname,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (profile.vip.isVip) {
+                            Spacer(Modifier.width(8.dp))
+                            VipBadgePill(text = profile.vip.badgeText)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = profile.signature.ifBlank { "村龄 ${profile.createDays / 365} 年 · Lv.${profile.level}" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isRefreshing) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                StatCell(value = "${profile.follows}", label = "关注")
+                StatCell(value = "${profile.followeds}", label = "粉丝")
+                StatCell(value = "Lv.${profile.level}", label = "等级")
+                StatCell(value = profile.totalListenHoursText, label = profile.listenStatLabel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCell(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun QuickFeatureTile(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FrostedCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(14.dp)
+        ) {
+            Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun LoginSheetContent(
+    state: LoginUiState,
+    onRefreshQr: () -> Unit,
+    onSendSms: (String) -> Unit,
+    onLoginSms: (String, String) -> Unit,
+    onLoginCookie: (String) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var phone by remember { mutableStateOf("") }
+    var captcha by remember { mutableStateOf("") }
+    var rawCookie by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(bottom = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("登录网易云音乐", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(12.dp))
+        TabRow(selectedTabIndex = selectedTab) {
+            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("扫码登录") })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("手机验证码") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("导入 Cookie") })
+        }
+        Spacer(Modifier.height(18.dp))
+
+        when (selectedTab) {
+            0 -> {
+                if (state.qrBitmap != null) {
+                    Image(
+                        bitmap = state.qrBitmap.asImageBitmap(),
+                        contentDescription = "扫码登录二维码",
+                        modifier = Modifier
+                            .size(200.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onRefreshQr)
+                    )
+                } else {
+                    Box(modifier = Modifier.size(200.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(state.qrStatusText, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onRefreshQr) { Text("刷新二维码") }
+            }
+            1 -> {
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("手机号") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = captcha,
+                        onValueChange = { captcha = it },
+                        label = { Text("短信验证码") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { onSendSms(phone) },
+                        enabled = state.smsCountdownSec == 0 && !state.isSubmitting
+                    ) {
+                        Text(if (state.smsCountdownSec > 0) "${state.smsCountdownSec}s" else "获取验证码")
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = { onLoginSms(phone, captcha) },
+                    enabled = !state.isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (state.isSubmitting) "登录中..." else "验证码登录")
+                }
+            }
+            2 -> {
+                OutlinedTextField(
+                    value = rawCookie,
+                    onValueChange = { rawCookie = it },
+                    label = { Text("粘贴 MUSIC_U 或完整 Cookie") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = { onLoginCookie(rawCookie) },
+                    enabled = !state.isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (state.isSubmitting) "校验中..." else "导入并登录")
+                }
+            }
+        }
+
+        state.message?.let { msg ->
+            Spacer(Modifier.height(10.dp))
+            Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
