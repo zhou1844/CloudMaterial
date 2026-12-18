@@ -334,27 +334,8 @@ class PlayerController @Inject constructor(
                     ncmClient.song.fetchChorusSegments(track.id)
                 }
                 val lyricDeferred = async(Dispatchers.IO) {
-                    if (offlineLyrics != null) {
-                        offlineLyrics
-                    } else {
-                        val remote = runCatching { ncmClient.song.fetchLyrics(track.id) }.getOrNull()
-                        if (remote != null && remote.lines.isNotEmpty()) {
-                            remote
-                        } else {
-                            // 优先回落本地关联的云盘上传歌词
-                            val localCloudLrc = java.io.File(context.filesDir, "cloud_lyrics/${track.id}.lrc")
-                            if (localCloudLrc.exists()) {
-                                runCatching {
-                                    com.cloudmusic.md3.core.ncm.api.LyricParser.parse(
-                                        trackId = track.id,
-                                        lrcRaw = localCloudLrc.readText(Charsets.UTF_8)
-                                    )
-                                }.getOrNull() ?: remote
-                            } else {
-                                remote
-                            }
-                        }
-                    }
+                    if (offlineLyrics != null) offlineLyrics
+                    else runCatching { ncmClient.song.fetchLyrics(track.id) }.getOrNull()
                 }
 
                 val quality = _playerState.value.preferredQuality

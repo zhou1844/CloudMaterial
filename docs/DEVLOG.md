@@ -399,3 +399,8 @@
   - 云端歌词绑定兼容降级并同步持久化至本地 `cloud_lyrics/{songId}.json`，确保播放该云盘曲目时 100% 展示歌词且绝不打断上传。
 - **全应用 100% 统一顶部灵动岛通知**：彻底移除 `FullPlayerScreen` 的底部 `SnackbarHost`，喜欢、切音质、发评论、报错、下载与上传全部统一走顶部灵动岛胶囊提示。
 - **新增「长按红心添加到指定歌单」**：播放页红心支持单击喜欢、长按带震动反馈弹出自建歌单列表，一键调用 `/api/playlist/manipulate/tracks` 收藏至指定歌单。
+
+### 5. 歌单封面更换、网盘/歌单歌曲管理与精简单曲上传（CloudMaterial v0.1）
+- **支持账户级更换自建歌单封面**：`AccountApi.updatePlaylistCover()` 完整实现网易云图片 NOS 上传与 `/api/playlist/cover/update` 绑定；自建歌单详情页封面右下角显示小相机角标，点击选图后自动居中裁剪为正方形 JPEG 并同步更新。
+- **支持删除云盘音乐 & 移出歌单歌曲**：`AccountApi` 新增 `deleteCloudTrack()`（`/api/cloud/del`）与 `removeTrackFromPlaylist()`（`/api/playlist/manipulate/tracks`）；网盘与自建歌单列表每首歌曲右侧提供 `⋮` 按钮，点击弹出确认框即可删除/移出并刷新列表，全程通过顶部灵动岛反馈。
+- **彻底移除云盘上传歌词逻辑**：精简 `AccountApi`、`RecommendViewModel`、`RecommendScreen` 与 `PlayerController` 中全部云盘附带歌词上传与本地回落代码，专注稳定的单曲音频上传。

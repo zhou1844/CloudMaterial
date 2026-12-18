@@ -1,12 +1,15 @@
 package com.cloudmusic.md3.feature.recommend
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cloudmusic.md3.core.audio.PlayerController
+import com.cloudmusic.md3.core.datastore.UserPreferencesRepository
 import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
 import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.logger.CloudLogger
@@ -21,11 +24,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.charset.Charset
 import javax.inject.Inject
 
 data class RecommendUiState(
@@ -117,15 +121,15 @@ data class CloudUploadDraft(
     val title: String = "",
     val artist: String = "",
     val album: String = "",
-    val bitrateKbps: Int = 320,
-    val lyricFileName: String? = null,
-    val lyricContent: String? = null
+    val bitrateKbps: Int = 320
 )
 
 data class PlaylistDetailUiState(
     val isLoading: Boolean = true,
     val detail: PlaylistDetail? = null,
     val isCloudDisk: Boolean = false,
+    val isOwnerPlaylist: Boolean = false,
+    val isUpdatingCover: Boolean = false,
     val cloudUsedBytes: Long = 0L,
     val cloudMaxBytes: Long = 0L,
     val isUploadingCloud: Boolean = false,
@@ -163,6 +167,7 @@ data class PlaylistDetailUiState(
 class PlaylistDetailViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val ncmClient: NcmClient,
+    private val prefsRepo: UserPreferencesRepository,
     val playerController: PlayerController
 ) : ViewModel() {
     private val log = CloudLogger.tagged("feature:playlist-detail")
@@ -171,15 +176,111 @@ class PlaylistDetailViewModel @Inject constructor(
 
     fun loadPlaylist(playlistId: Long) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, searchQuery = "") }
+            _uiState.update { it.copy(isLoading = true, isCloudDisk = false, errorMessage = null, searchQuery = "") }
             runCatching {
-                ncmClient.song.fetchPlaylistDetail(playlistId)
-            }.onSuccess { detail ->
-                _uiState.update { it.copy(isLoading = false, detail = detail) }
-                log.i("Loaded playlist id=$playlistId tracks=${detail.tracks.size}")
+                val uid = prefsRepo.preferences.first().lastLoggedInUserId
+                val detail = ncmClient.song.fetchPlaylistDetail(playlistId)
+                detail to (uid != null && detail.summary.creatorId == uid)
+            }.onSuccess { (detail, isOwner) ->
+                _uiState.update { it.copy(isLoading = false, detail = detail, isOwnerPlaylist = isOwner) }
+                log.i("Loaded playlist id=$playlistId tracks=${detail.tracks.size} isOwner=$isOwner")
             }.onFailure { err ->
                 log.e("Failed loading playlist id=$playlistId", err)
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "歌单加载失败") }
+            }
+        }
+    }
+
+    /** 更换自建歌单封面（账户级同步） */
+    fun updatePlaylistCover(playlistId: Long, imageUri: Uri) {
+        if (_uiState.value.isUpdatingCover || playlistId <= 0L) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingCover = true) }
+            DynamicIslandNotifier.post("正在更换歌单封面", type = DynamicPillType.UPLOAD_START, durationMs = 2800L)
+            runCatching {
+                val jpegBytes = withContext(Dispatchers.IO) {
+                    val rawBmp = appContext.contentResolver.openInputStream(imageUri)?.use {
+                        BitmapFactory.decodeStream(it)
+                    } ?: throw IllegalStateException("无法读取所选图片")
+                    // 居中裁剪为正方形并限制边长不超过 1080px
+                    val side = minOf(rawBmp.width, rawBmp.height)
+                    val x = (rawBmp.width - side) / 2
+                    val y = (rawBmp.height - side) / 2
+                    val square = Bitmap.createBitmap(rawBmp, x, y, side, side)
+                    val scaled = if (side > 1080) {
+                        Bitmap.createScaledBitmap(square, 1080, 1080, true)
+                    } else square
+                    val baos = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 90, baos)
+                    if (scaled !== square) scaled.recycle()
+                    if (square !== rawBmp) square.recycle()
+                    rawBmp.recycle()
+                    baos.toByteArray()
+                }
+                ncmClient.account.updatePlaylistCover(playlistId, jpegBytes)
+            }.onSuccess { newUrl ->
+                _uiState.update { state ->
+                    val updatedDetail = state.detail?.let { d ->
+                        if (newUrl.isNotBlank()) d.copy(summary = d.summary.copy(coverUrl = newUrl)) else d
+                    }
+                    state.copy(isUpdatingCover = false, detail = updatedDetail)
+                }
+                DynamicIslandNotifier.post("歌单封面已更新", type = DynamicPillType.SUCCESS)
+                loadPlaylist(playlistId)
+            }.onFailure { err ->
+                log.e("Update playlist cover failed", err)
+                _uiState.update { it.copy(isUpdatingCover = false) }
+                DynamicIslandNotifier.post("更换封面失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 将歌曲移出自建歌单 */
+    fun removeTrackFromPlaylist(playlistId: Long, track: Track) {
+        if (playlistId <= 0L) return
+        viewModelScope.launch {
+            runCatching {
+                ncmClient.account.removeTrackFromPlaylist(playlistId, track.id)
+            }.onSuccess {
+                _uiState.update { state ->
+                    val updatedDetail = state.detail?.let { d ->
+                        val nextTracks = d.tracks.filterNot { it.id == track.id }
+                        d.copy(
+                            summary = d.summary.copy(trackCount = nextTracks.size),
+                            tracks = nextTracks
+                        )
+                    }
+                    state.copy(detail = updatedDetail)
+                }
+                DynamicIslandNotifier.post("已移出歌单", track.name, DynamicPillType.SUCCESS, durationMs = 2000L)
+            }.onFailure { err ->
+                log.e("Remove track from playlist failed", err)
+                DynamicIslandNotifier.post("移出歌单失败", err.message ?: "请重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 从音乐网盘删除歌曲 */
+    fun deleteCloudTrack(track: Track) {
+        viewModelScope.launch {
+            runCatching {
+                ncmClient.account.deleteCloudTrack(track.id)
+            }.onSuccess {
+                _uiState.update { state ->
+                    val updatedDetail = state.detail?.let { d ->
+                        val nextTracks = d.tracks.filterNot { it.id == track.id }
+                        d.copy(
+                            summary = d.summary.copy(trackCount = nextTracks.size),
+                            tracks = nextTracks
+                        )
+                    }
+                    state.copy(detail = updatedDetail)
+                }
+                DynamicIslandNotifier.post("已从网盘删除", track.name, DynamicPillType.SUCCESS, durationMs = 2200L)
+                loadCloudDiskAsPlaylist()
+            }.onFailure { err ->
+                log.e("Delete cloud track failed", err)
+                DynamicIslandNotifier.post("删除网盘歌曲失败", err.message ?: "请重试", DynamicPillType.ERROR)
             }
         }
     }
@@ -298,58 +399,6 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
-    fun selectUploadLyric(uri: Uri) {
-        viewModelScope.launch {
-            val (name, content) = withContext(Dispatchers.IO) {
-                var displayName = "lyrics.lrc"
-                appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        c.getString(0)?.takeIf { it.isNotBlank() }?.let { displayName = it }
-                    }
-                }
-                val rawBytes = runCatching {
-                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                }.getOrNull() ?: ByteArray(0)
-                val text = decodeLyricBytes(rawBytes)
-                displayName to text
-            }
-            if (content.isNotBlank()) {
-                _uiState.update {
-                    it.copy(uploadDraft = it.uploadDraft.copy(lyricFileName = name, lyricContent = content))
-                }
-            } else {
-                DynamicIslandNotifier.post(
-                    title = "歌词文件无法读取或为空",
-                    subtitle = name,
-                    type = DynamicPillType.ERROR
-                )
-            }
-        }
-    }
-
-    /** 自动识别 UTF-8 / UTF-16 / GBK 歌词文件编码 */
-    private fun decodeLyricBytes(bytes: ByteArray): String {
-        if (bytes.isEmpty()) return ""
-        return when {
-            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
-                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
-            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
-                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
-            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
-                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
-            else -> {
-                val utf8 = String(bytes, Charsets.UTF_8)
-                if (utf8.contains('\uFFFD')) {
-                    runCatching { String(bytes, Charset.forName("GB18030")) }.getOrDefault(utf8)
-                } else utf8
-            }
-        }
-    }
-
-    fun clearUploadLyric() {
-        _uiState.update { it.copy(uploadDraft = it.uploadDraft.copy(lyricFileName = null, lyricContent = null)) }
-    }
-
     fun updateUploadDraftMeta(title: String, artist: String, album: String) {
         _uiState.update {
             it.copy(uploadDraft = it.uploadDraft.copy(title = title, artist = artist, album = album))
@@ -386,28 +435,13 @@ class PlaylistDetailViewModel @Inject constructor(
                     songTitle = songTitle,
                     artist = draft.artist.trim().ifBlank { "未知歌手" },
                     album = draft.album.trim().ifBlank { "未知专辑" },
-                    bitrateKbps = draft.bitrateKbps,
-                    lyricText = draft.lyricContent
+                    bitrateKbps = draft.bitrateKbps
                 )
-                // 同步在本地保存附带歌词，保证播放该云盘歌曲时 100% 可显示
-                val lrcRaw = draft.lyricContent?.trim()
-                if (!lrcRaw.isNullOrEmpty() && result.songId > 0L) {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val dir = File(appContext.filesDir, "cloud_lyrics").apply { mkdirs() }
-                            File(dir, "${result.songId}.lrc").writeText(lrcRaw, Charsets.UTF_8)
-                        }
-                    }
-                }
                 runCatching { stagedFile?.delete() }
                 result
             }.onSuccess { result ->
                 _uiState.update { it.copy(isUploadingCloud = false, uploadDraft = CloudUploadDraft()) }
-                val hasLrc = !draft.lyricContent.isNullOrBlank()
-                val suffix = buildString {
-                    if (result.fastPassed) append(" · 极速秒传")
-                    if (result.lyricUploaded || hasLrc) append(" · 已关联歌词")
-                }
+                val suffix = if (result.fastPassed) " · 极速秒传" else ""
                 DynamicIslandNotifier.post(
                     title = "云盘上传成功$suffix",
                     subtitle = songTitle,

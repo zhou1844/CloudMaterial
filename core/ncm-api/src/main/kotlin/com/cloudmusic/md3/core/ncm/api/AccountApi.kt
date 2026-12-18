@@ -251,6 +251,77 @@ class AccountApi(private val client: NcmHttpClient) {
         log.i("Track added to playlist: pid=$playlistId trackId=$trackId")
     }
 
+    /** 将指定歌曲从用户自建歌单移除 */
+    suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: Long) {
+        client.postEapi(
+            apiPath = "/api/playlist/manipulate/tracks",
+            params = mapOf(
+                "op" to JsonPrimitive("del"),
+                "pid" to JsonPrimitive(playlistId),
+                "trackIds" to JsonPrimitive("[$trackId]"),
+                "imme" to JsonPrimitive("true")
+            )
+        )
+        log.i("Track removed from playlist: pid=$playlistId trackId=$trackId")
+    }
+
+    /** 账户级更换自建歌单封面（申请 NOS 图片令牌 -> 直传图片 -> 绑定歌单封面） */
+    suspend fun updatePlaylistCover(playlistId: Long, jpegBytes: ByteArray): String = withContext(Dispatchers.IO) {
+        if (jpegBytes.isEmpty()) throw NcmException.BusinessError(-1, "图片数据为空")
+        val fileName = "cover_${System.currentTimeMillis()}.jpg"
+        val tokenRoot = client.postEapi(
+            apiPath = "/api/nos/token/alloc",
+            params = mapOf(
+                "bucket" to JsonPrimitive("yyimgs"),
+                "ext" to JsonPrimitive("jpg"),
+                "filename" to JsonPrimitive(fileName),
+                "local" to JsonPrimitive(false),
+                "nos_product" to JsonPrimitive(0),
+                "type" to JsonPrimitive("other")
+            )
+        )
+        val result = tokenRoot.obj("result") ?: throw NcmException.DecodeError("无法获取封面上传令牌")
+        val docId = result.str("docId") ?: result.long("docId")?.toString()
+            ?: throw NcmException.DecodeError("缺少封面 docId")
+        val objectKey = result.str("objectKey") ?: throw NcmException.DecodeError("缺少封面 objectKey")
+        val nosToken = result.str("token") ?: throw NcmException.DecodeError("缺少封面 NOS token")
+
+        val encodedKey = objectKey.trimStart('/').replace("/", "%2F")
+        val uploadUrl = "https://nosup-hz1.127.net/yyimgs/$encodedKey?offset=0&complete=true&version=1.0"
+        val req = Request.Builder()
+            .url(uploadUrl)
+            .post(jpegBytes.toRequestBody("image/jpeg".toMediaType()))
+            .header("x-nos-token", nosToken)
+            .header("Content-Type", "image/jpeg")
+            .build()
+        client.httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val err = resp.body?.string()?.take(200).orEmpty()
+                throw NcmException.HttpError(resp.code, "封面图片上传失败: $err")
+            }
+        }
+
+        val updateRoot = client.postEapi(
+            apiPath = "/api/playlist/cover/update",
+            params = mapOf(
+                "id" to JsonPrimitive(playlistId),
+                "coverImgId" to JsonPrimitive(docId)
+            )
+        )
+        val newUrl = normalizeHttps(updateRoot.obj("data")?.str("url")).orEmpty()
+        log.i("Updated playlist cover pid=$playlistId docId=$docId")
+        newUrl
+    }
+
+    /** 删除音乐网盘内指定歌曲 */
+    suspend fun deleteCloudTrack(trackId: Long) {
+        client.postEapi(
+            apiPath = "/api/cloud/del",
+            params = mapOf("songIds" to JsonPrimitive("[$trackId]"))
+        )
+        log.i("Deleted cloud track id=$trackId")
+    }
+
     /** 拉取音乐网盘曲库与容量信息 */
     suspend fun fetchCloudDisk(limit: Int = 200, offset: Int = 0): CloudDiskSummary {
         val root = client.postEapi(
@@ -282,11 +353,10 @@ class AccountApi(private val client: NcmHttpClient) {
 
     data class CloudUploadResult(
         val songId: Long,
-        val fastPassed: Boolean,
-        val lyricUploaded: Boolean
+        val fastPassed: Boolean
     )
 
-    /** 合规单曲网盘上传（互斥锁串行 + 可选绑定歌词） */
+    /** 合规单曲网盘上传（互斥锁串行，仅上传音频） */
     suspend fun uploadSingleCloudTrack(
         fileBytes: ByteArray,
         fileName: String,
@@ -294,7 +364,6 @@ class AccountApi(private val client: NcmHttpClient) {
         artist: String = "未知歌手",
         album: String = "未知专辑",
         bitrateKbps: Int = 320,
-        lyricText: String? = null,
         onStatus: (String) -> Unit = {}
     ): CloudUploadResult = cloudUploadMutex.withLock {
         withContext(Dispatchers.IO) {
@@ -425,31 +494,10 @@ class AccountApi(private val client: NcmHttpClient) {
                 ?: finalSongId.toLongOrNull()
                 ?: 0L
 
-            var lyricBound = false
-            val trimmedLrc = lyricText?.trim()
-            if (!trimmedLrc.isNullOrEmpty() && publishedId > 0L) {
-                onStatus("正在绑定歌词至云盘歌曲...")
-                lyricBound = runCatching {
-                    val lrcResp = client.postEapi(
-                        apiPath = "/api/cloud/lyric/update",
-                        params = mapOf(
-                            "songId" to JsonPrimitive(publishedId),
-                            "lrc" to JsonPrimitive(trimmedLrc)
-                        ),
-                        checkBusinessCode = false
-                    )
-                    (lrcResp.int("code") ?: 0) == 200
-                }.getOrElse { err ->
-                    log.w("Cloud lyric bind skipped for song=$publishedId: ${err.message}")
-                    false
-                }
-            }
-
-            log.i("Cloud single upload succeeded: song=$songTitle id=$publishedId fastPass=${!needUpload} lyricBound=$lyricBound")
+            log.i("Cloud single upload succeeded: song=$songTitle id=$publishedId fastPass=${!needUpload}")
             CloudUploadResult(
                 songId = publishedId,
-                fastPassed = !needUpload,
-                lyricUploaded = lyricBound
+                fastPassed = !needUpload
             )
         }
     }

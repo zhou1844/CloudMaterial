@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,14 +32,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,9 +53,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -384,6 +386,7 @@ fun PlaylistDetailScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showFilterBar by remember { mutableStateOf(false) }
     var showCloudUploadSheet by remember { mutableStateOf(false) }
+    var pendingRemoveTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
 
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -391,10 +394,12 @@ fun PlaylistDetailScreen(
         if (uri != null) viewModel.selectUploadAudio(uri)
     }
 
-    val lyricPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        if (uri != null) viewModel.selectUploadLyric(uri)
+        if (uri != null && playlistId > 0L) {
+            viewModel.updatePlaylistCover(playlistId, uri)
+        }
     }
 
     LaunchedEffect(playlistId) {
@@ -546,15 +551,53 @@ fun PlaylistDetailScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AsyncImage(
-                            model = sizedNcmImageUrl(detail.summary.coverUrl, 480),
-                            contentDescription = detail.summary.name,
-                            contentScale = ContentScale.Crop,
+                        val canEditCover = state.isOwnerPlaylist && playlistId > 0L
+                        Box(
                             modifier = Modifier
                                 .size(104.dp)
                                 .clip(RoundedCornerShape(22.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                        )
+                                .then(
+                                    if (canEditCover) {
+                                        Modifier.clickable(enabled = !state.isUpdatingCover) {
+                                            coverPicker.launch("image/*")
+                                        }
+                                    } else Modifier
+                                )
+                        ) {
+                            AsyncImage(
+                                model = sizedNcmImageUrl(detail.summary.coverUrl, 480),
+                                contentDescription = detail.summary.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            if (canEditCover) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(6.dp)
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.58f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (state.isUpdatingCover) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = Color.White
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CameraAlt,
+                                            contentDescription = "更换歌单封面",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -597,12 +640,16 @@ fun PlaylistDetailScreen(
                     }
                 }
 
+                val canManageTracks = state.isCloudDisk || (state.isOwnerPlaylist && playlistId > 0L)
                 itemsIndexed(state.filteredTracks, key = { _, t -> t.id }) { idx, track ->
                     TrackRowItem(
                         track = track,
                         index = idx,
                         isActive = playerState.currentTrack?.id == track.id,
                         onClick = { viewModel.playFilteredTrack(track) },
+                        onMoreClick = if (canManageTracks) {
+                            { pendingRemoveTrack = track }
+                        } else null,
                         modifier = Modifier.animateItem()
                     )
                 }
@@ -678,7 +725,7 @@ fun PlaylistDetailScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "为确保账号安全与接口合规，每次仅限上传 1 首歌曲，可附带本地 .lrc 歌词文件。",
+                    text = "为确保账号安全与接口合规，每次仅限上传 1 首音频文件。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -742,35 +789,6 @@ fun PlaylistDetailScreen(
                     }
                 }
 
-                // Step 2: Optional .lrc Lyric File
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { lyricPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (draft.lyricFileName == null) "附加歌词 (.lrc 可选)" else "更换歌词")
-                    }
-                    if (draft.lyricFileName != null) {
-                        Text(
-                            text = draft.lyricFileName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { viewModel.clearUploadLyric() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "移除歌词", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(4.dp))
                 Button(
                     onClick = {
@@ -787,6 +805,47 @@ fun PlaylistDetailScreen(
                 }
             }
         }
+    }
+
+    // 删除云盘歌曲 / 移出歌单确认弹窗
+    pendingRemoveTrack?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveTrack = null },
+            title = {
+                Text(if (state.isCloudDisk) "删除云盘歌曲" else "移出当前歌单")
+            },
+            text = {
+                Text(
+                    if (state.isCloudDisk) {
+                        "确定将《${target.name}》从你的音乐网盘永久删除吗？"
+                    } else {
+                        "确定将《${target.name}》从当前歌单中移除吗？"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRemoveTrack = null
+                        if (state.isCloudDisk) {
+                            viewModel.deleteCloudTrack(target)
+                        } else {
+                            viewModel.removeTrackFromPlaylist(playlistId, target)
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (state.isCloudDisk) "删除" else "移除",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveTrack = null }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 
