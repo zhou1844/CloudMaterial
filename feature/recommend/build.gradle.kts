@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:logger"))
     implementation(project(":core:ncm-api"))
+    implementation(project(":core:database"))
     implementation(project(":core:datastore"))
     implementation(project(":core:download"))
     implementation(project(":core:audio"))

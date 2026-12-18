@@ -1,8 +1,10 @@
 package com.cloudmusic.md3.core.designsystem.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -140,12 +143,16 @@ fun QualityBadgePill(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRowItem(
     track: Track,
     index: Int? = null,
     isActive: Boolean = false,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -155,14 +162,27 @@ fun TrackRowItem(
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(
-                if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                else Color.Transparent
+                when {
+                    selectionMode && isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
+                    isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    else -> Color.Transparent
+                }
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (index != null) {
+        if (selectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onClick() },
+                modifier = Modifier.size(32.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+        } else if (index != null) {
             Text(
                 text = "${index + 1}",
                 style = MaterialTheme.typography.titleSmall,
@@ -211,7 +231,7 @@ fun TrackRowItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (onMoreClick != null) {
+        if (!selectionMode && onMoreClick != null) {
             IconButton(onClick = onMoreClick) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,

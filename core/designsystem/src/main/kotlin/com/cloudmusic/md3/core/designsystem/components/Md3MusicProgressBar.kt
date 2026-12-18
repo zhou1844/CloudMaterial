@@ -147,7 +147,8 @@ fun Md3MusicProgressBar(
                         val isPast = barFraction <= displayFraction
                         val baseShape = 0.35f + 0.65f * kotlin.math.abs(sin(i * 0.58f + 0.7f))
                         val liveBoost = if (isPast && isPlaying) {
-                            0.18f * sin(eqPhase * 1.4f + i * 0.7f)
+                            // 使用整数倍周期确保 0..2π 循环首尾无缝衔接、无跳变
+                            0.18f * sin(eqPhase * 2f + i * 0.7f)
                         } else 0f
                         val h = minH + (maxH - minH) * (baseShape + liveBoost).coerceIn(0.15f, 1f)
                         val inChorus = durationMs > 0L && chorusSegments.any { seg ->

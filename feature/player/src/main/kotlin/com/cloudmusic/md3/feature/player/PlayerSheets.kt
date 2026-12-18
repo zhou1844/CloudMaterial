@@ -658,7 +658,7 @@ internal fun SecondaryMenuSheetContent(
         ListItem(
             leadingContent = { Icon(Icons.Rounded.Image, contentDescription = null) },
             headlineContent = { Text("下载高清歌曲封面") },
-            supportingContent = { Text("保存原图至系统相册 Pictures/CloudMusicMD3") },
+            supportingContent = { Text("保存原图至系统相册 Pictures/CloudMaterial") },
             modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onDownloadCover)
         )
         ListItem(

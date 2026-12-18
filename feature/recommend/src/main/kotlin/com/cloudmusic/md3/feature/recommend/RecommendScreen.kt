@@ -1,6 +1,7 @@
 package com.cloudmusic.md3.feature.recommend
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,12 +33,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
@@ -56,6 +64,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,7 +79,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -382,16 +393,36 @@ fun RecommendScreen(
 fun PlaylistDetailScreen(
     playlistId: Long,
     onBack: () -> Unit,
+    onOpenArtist: (Long) -> Unit = {},
     viewModel: PlaylistDetailViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val playerState by viewModel.playerController.playerState.collectAsStateWithLifecycle()
+    val userCreatedPlaylists by viewModel.userCreatedPlaylists.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
+
     var showSearchBar by remember { mutableStateOf(false) }
     var showFilterBar by remember { mutableStateOf(false) }
     var showCloudUploadSheet by remember { mutableStateOf(false) }
     var showCoverMenuSheet by remember { mutableStateOf(false) }
     var pendingCropCoverUri by remember { mutableStateOf<Uri?>(null) }
+
+    // 外部三个点完整菜单与子弹窗状态
+    var activeMoreTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
+    var artistPickerTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
     var pendingRemoveTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
+
+    // 长按多选模式与批量操作状态
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var playlistPickerMode by remember { mutableStateOf<String?>(null) } // "copy_single", "copy_batch", "move_batch"
+    var playlistPickerSingleTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
+    var pendingBatchDelete by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedTrackIds = emptySet()
+    }
 
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -466,42 +497,73 @@ fun PlaylistDetailScreen(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
-                            tint = MaterialTheme.colorScheme.onBackground
+                    if (selectionMode) {
+                        IconButton(onClick = {
+                            selectionMode = false
+                            selectedTrackIds = emptySet()
+                        }) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "退出多选",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        Text(
+                            text = "已选 ${selectedTrackIds.size} 首",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    Text(
-                        text = state.detail?.summary?.name ?: "歌单详情",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    // 右上角歌单内搜索与筛选入口
-                    IconButton(onClick = {
-                        showSearchBar = !showSearchBar
-                        if (!showSearchBar) viewModel.updateSearchQuery("")
-                    }) {
-                        Icon(
-                            imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "歌单内搜索",
-                            tint = if (showSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                        IconButton(onClick = {
+                            val allIds = state.filteredTracks.map { it.id }.toSet()
+                            selectedTrackIds = if (selectedTrackIds.size == allIds.size && allIds.isNotEmpty()) {
+                                emptySet()
+                            } else allIds
+                        }) {
+                            Icon(
+                                Icons.Rounded.DoneAll,
+                                contentDescription = "全选/取消全选",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "返回",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        Text(
+                            text = state.detail?.summary?.name ?: "歌单详情",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    IconButton(onClick = { showFilterBar = !showFilterBar }) {
-                        Icon(
-                            imageVector = Icons.Rounded.FilterList,
-                            contentDescription = "歌单筛选与排序",
-                            tint = if (showFilterBar || state.filterMode != PlaylistFilterMode.ALL || state.sortMode != PlaylistSortMode.DEFAULT) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onBackground
-                            }
-                        )
+                        // 右上角歌单内搜索与筛选入口
+                        IconButton(onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) viewModel.updateSearchQuery("")
+                        }) {
+                            Icon(
+                                imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "歌单内搜索",
+                                tint = if (showSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        IconButton(onClick = { showFilterBar = !showFilterBar }) {
+                            Icon(
+                                imageVector = Icons.Rounded.FilterList,
+                                contentDescription = "歌单筛选与排序",
+                                tint = if (showFilterBar || state.filterMode != PlaylistFilterMode.ALL || state.sortMode != PlaylistSortMode.DEFAULT) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -646,16 +708,29 @@ fun PlaylistDetailScreen(
                     }
                 }
 
-                val canManageTracks = state.isCloudDisk || (state.isOwnerPlaylist && playlistId > 0L)
                 itemsIndexed(state.filteredTracks, key = { _, t -> t.id }) { idx, track ->
+                    val isSelected = track.id in selectedTrackIds
                     TrackRowItem(
                         track = track,
                         index = idx,
                         isActive = playerState.currentTrack?.id == track.id,
-                        onClick = { viewModel.playFilteredTrack(track) },
-                        onMoreClick = if (canManageTracks) {
-                            { pendingRemoveTrack = track }
-                        } else null,
+                        selectionMode = selectionMode,
+                        isSelected = isSelected,
+                        onClick = {
+                            if (selectionMode) {
+                                selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                            } else {
+                                viewModel.playFilteredTrack(track)
+                            }
+                        },
+                        onLongClick = {
+                            if (!selectionMode) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectionMode = true
+                                selectedTrackIds = setOf(track.id)
+                            }
+                        },
+                        onMoreClick = { activeMoreTrack = track },
                         modifier = Modifier.animateItem()
                     )
                 }
@@ -685,8 +760,8 @@ fun PlaylistDetailScreen(
             }
         }
 
-        // 网盘页专属无字上传悬浮球
-        if (state.isCloudDisk) {
+        // 网盘页专属无字上传悬浮球（多选模式下隐藏）
+        if (state.isCloudDisk && !selectionMode) {
             FloatingActionButton(
                 onClick = {
                     if (!state.isUploadingCloud) showCloudUploadSheet = true
@@ -713,6 +788,313 @@ fun PlaylistDetailScreen(
                 }
             }
         }
+
+        // 多选模式底部批量操作胶囊栏
+        if (selectionMode) {
+            val selectedTracks = state.filteredTracks.filter { it.id in selectedTrackIds }
+            val canDeleteOrRemove = state.isCloudDisk || (state.isOwnerPlaylist && playlistId > 0L)
+            val canMove = state.isOwnerPlaylist && playlistId > 0L
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 94.dp, start = 14.dp, end = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        enabled = selectedTracks.isNotEmpty(),
+                        onClick = { playlistPickerMode = "copy_batch" }
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("复制")
+                    }
+                    if (canMove) {
+                        TextButton(
+                            enabled = selectedTracks.isNotEmpty(),
+                            onClick = { playlistPickerMode = "move_batch" }
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("移动")
+                        }
+                    }
+                    TextButton(
+                        enabled = selectedTracks.isNotEmpty(),
+                        onClick = {
+                            viewModel.batchDownloadTracks(selectedTracks)
+                            selectionMode = false
+                            selectedTrackIds = emptySet()
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("下载")
+                    }
+                    if (canDeleteOrRemove) {
+                        TextButton(
+                            enabled = selectedTracks.isNotEmpty(),
+                            onClick = { pendingBatchDelete = true }
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (state.isCloudDisk) "删除" else "移出",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 外部列表三个点（⋮）完整歌曲菜单（含播放页二级菜单全部功能 + 删除/移出）
+    activeMoreTrack?.let { track ->
+        val validArtists = track.artists.filter { it.id > 0L }
+        val canManage = state.isCloudDisk || (state.isOwnerPlaylist && playlistId > 0L)
+        ModalBottomSheet(onDismissRequest = { activeMoreTrack = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = track.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+                if (validArtists.isNotEmpty()) {
+                    ListItem(
+                        leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                        headlineContent = {
+                            Text(if (validArtists.size == 1) "查看歌手：${validArtists.first().name}" else "查看歌手（共 ${validArtists.size} 位）")
+                        },
+                        supportingContent = { Text("进入歌手主页浏览热门歌曲与专辑") },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                activeMoreTrack = null
+                                if (validArtists.size == 1) {
+                                    onOpenArtist(validArtists.first().id)
+                                } else {
+                                    artistPickerTrack = track
+                                }
+                            }
+                    )
+                }
+                ListItem(
+                    leadingContent = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                    headlineContent = { Text("添加到其他歌单") },
+                    supportingContent = { Text("将歌曲收藏至你的自建歌单") },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            activeMoreTrack = null
+                            playlistPickerSingleTrack = track
+                            playlistPickerMode = "copy_single"
+                        }
+                )
+                ListItem(
+                    leadingContent = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                    headlineContent = { Text("下载当前歌曲（含离线歌词）") },
+                    supportingContent = { Text("按设置默认音质保存至本地曲库") },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            activeMoreTrack = null
+                            viewModel.downloadSingleTrack(track)
+                        }
+                )
+                ListItem(
+                    leadingContent = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                    headlineContent = { Text("下载高清歌曲封面") },
+                    supportingContent = { Text("保存原图至系统相册 Pictures/CloudMaterial") },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            activeMoreTrack = null
+                            viewModel.downloadTrackCover(track)
+                        }
+                )
+                if (canManage) {
+                    ListItem(
+                        leadingContent = {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = if (state.isCloudDisk) "从音乐网盘删除" else "移出当前歌单",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        supportingContent = {
+                            Text(if (state.isCloudDisk) "永久删除该云盘曲目" else "仅从此歌单中移除")
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                activeMoreTrack = null
+                                pendingRemoveTrack = track
+                            }
+                    )
+                }
+            }
+        }
+    }
+
+    // 多歌手选择弹窗
+    artistPickerTrack?.let { track ->
+        val validArtists = track.artists.filter { it.id > 0L }
+        ModalBottomSheet(onDismissRequest = { artistPickerTrack = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "选择要查看的歌手",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+                validArtists.forEach { artist ->
+                    ListItem(
+                        leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                        headlineContent = { Text(artist.name) },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                artistPickerTrack = null
+                                onOpenArtist(artist.id)
+                            }
+                    )
+                }
+            }
+        }
+    }
+
+    // 选择目标自建歌单（单首添加 / 批量复制 / 批量移动）
+    playlistPickerMode?.let { mode ->
+        val isMove = mode == "move_batch"
+        val targets = userCreatedPlaylists.filter { !isMove || it.id != playlistId }
+        ModalBottomSheet(onDismissRequest = { playlistPickerMode = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = if (isMove) "移动到歌单" else "复制到歌单",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+                if (targets.isEmpty()) {
+                    Text(
+                        text = "暂无可用的自建歌单（请先登录并同步账户）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                } else {
+                    targets.forEach { targetPl ->
+                        ListItem(
+                            leadingContent = {
+                                AsyncImage(
+                                    model = sizedNcmImageUrl(targetPl.coverUrl, 160),
+                                    contentDescription = targetPl.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                )
+                            },
+                            headlineContent = { Text(targetPl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text("${targetPl.trackCount} 首歌曲") },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    playlistPickerMode = null
+                                    when (mode) {
+                                        "copy_single" -> playlistPickerSingleTrack?.let {
+                                            viewModel.batchCopyTracksToPlaylist(targetPl, listOf(it))
+                                        }
+                                        "copy_batch" -> {
+                                            val list = state.filteredTracks.filter { it.id in selectedTrackIds }
+                                            viewModel.batchCopyTracksToPlaylist(targetPl, list)
+                                            selectionMode = false
+                                            selectedTrackIds = emptySet()
+                                        }
+                                        "move_batch" -> {
+                                            val list = state.filteredTracks.filter { it.id in selectedTrackIds }
+                                            viewModel.batchMoveTracksToPlaylist(playlistId, targetPl, list)
+                                            selectionMode = false
+                                            selectedTrackIds = emptySet()
+                                        }
+                                    }
+                                }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 批量删除云盘歌曲 / 批量移出歌单确认弹窗
+    if (pendingBatchDelete) {
+        AlertDialog(
+            onDismissRequest = { pendingBatchDelete = false },
+            title = { Text(if (state.isCloudDisk) "批量删除云盘歌曲" else "批量移出当前歌单") },
+            text = {
+                Text(
+                    if (state.isCloudDisk) {
+                        "确定从你的音乐网盘永久删除选中的 ${selectedTrackIds.size} 首歌曲吗？"
+                    } else {
+                        "确定将选中的 ${selectedTrackIds.size} 首歌曲从当前歌单中移除吗？"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ids = selectedTrackIds
+                    pendingBatchDelete = false
+                    selectionMode = false
+                    selectedTrackIds = emptySet()
+                    if (state.isCloudDisk) {
+                        viewModel.batchDeleteCloudTracks(ids)
+                    } else {
+                        viewModel.batchRemoveTracksFromPlaylist(playlistId, ids)
+                    }
+                }) {
+                    Text(if (state.isCloudDisk) "删除" else "移除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBatchDelete = false }) { Text("取消") }
+            }
+        )
     }
 
     if (showCloudUploadSheet && state.isCloudDisk) {

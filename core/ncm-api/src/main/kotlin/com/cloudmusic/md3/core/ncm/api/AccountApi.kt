@@ -238,31 +238,43 @@ class AccountApi(private val client: NcmHttpClient) {
     }
 
     /** 添加指定歌曲到用户自建歌单 */
-    suspend fun addTrackToPlaylist(playlistId: Long, trackId: Long) {
+    suspend fun addTrackToPlaylist(playlistId: Long, trackId: Long) =
+        addTracksToPlaylist(playlistId, listOf(trackId))
+
+    /** 批量添加歌曲到用户自建歌单 */
+    suspend fun addTracksToPlaylist(playlistId: Long, trackIds: List<Long>) {
+        if (trackIds.isEmpty()) return
+        val idsJson = trackIds.joinToString(prefix = "[", postfix = "]")
         client.postEapi(
             apiPath = "/api/playlist/manipulate/tracks",
             params = mapOf(
                 "op" to JsonPrimitive("add"),
                 "pid" to JsonPrimitive(playlistId),
-                "trackIds" to JsonPrimitive("[$trackId]"),
+                "trackIds" to JsonPrimitive(idsJson),
                 "imme" to JsonPrimitive("true")
             )
         )
-        log.i("Track added to playlist: pid=$playlistId trackId=$trackId")
+        log.i("Tracks added to playlist: pid=$playlistId count=${trackIds.size}")
     }
 
     /** 将指定歌曲从用户自建歌单移除 */
-    suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: Long) {
+    suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: Long) =
+        removeTracksFromPlaylist(playlistId, listOf(trackId))
+
+    /** 批量将歌曲从用户自建歌单移除 */
+    suspend fun removeTracksFromPlaylist(playlistId: Long, trackIds: List<Long>) {
+        if (trackIds.isEmpty()) return
+        val idsJson = trackIds.joinToString(prefix = "[", postfix = "]")
         client.postEapi(
             apiPath = "/api/playlist/manipulate/tracks",
             params = mapOf(
                 "op" to JsonPrimitive("del"),
                 "pid" to JsonPrimitive(playlistId),
-                "trackIds" to JsonPrimitive("[$trackId]"),
+                "trackIds" to JsonPrimitive(idsJson),
                 "imme" to JsonPrimitive("true")
             )
         )
-        log.i("Track removed from playlist: pid=$playlistId trackId=$trackId")
+        log.i("Tracks removed from playlist: pid=$playlistId count=${trackIds.size}")
     }
 
     /** 账户级更换自建歌单封面（申请 NOS 图片令牌 -> 直传图片 -> 绑定歌单封面） */
@@ -359,12 +371,17 @@ class AccountApi(private val client: NcmHttpClient) {
     }
 
     /** 删除音乐网盘内指定歌曲 */
-    suspend fun deleteCloudTrack(trackId: Long) {
+    suspend fun deleteCloudTrack(trackId: Long) = deleteCloudTracks(listOf(trackId))
+
+    /** 批量删除音乐网盘内歌曲 */
+    suspend fun deleteCloudTracks(trackIds: List<Long>) {
+        if (trackIds.isEmpty()) return
+        val idsJson = trackIds.joinToString(prefix = "[", postfix = "]")
         client.postEapi(
             apiPath = "/api/cloud/del",
-            params = mapOf("songIds" to JsonPrimitive("[$trackId]"))
+            params = mapOf("songIds" to JsonPrimitive(idsJson))
         )
-        log.i("Deleted cloud track id=$trackId")
+        log.i("Deleted cloud tracks count=${trackIds.size}")
     }
 
     /** 拉取音乐网盘曲库与容量信息 */

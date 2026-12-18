@@ -4,9 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,12 +42,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -61,7 +59,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 
-/** 交互式图片裁剪弹窗（支持单指拖拽、双指缩放、方形/圆形取景框） */
+/** 交互式图片裁剪弹窗（完整保留原图，支持单指拖动、双指缩放、所见即所得精准裁剪） */
 @Composable
 fun ImageCropDialog(
     imageUri: Uri,
@@ -79,11 +77,11 @@ fun ImageCropDialog(
     var offsetX by remember(imageUri) { mutableFloatStateOf(0f) }
     var offsetY by remember(imageUri) { mutableFloatStateOf(0f) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val drawPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
 
     LaunchedEffect(imageUri) {
         decodedBitmap = withContext(Dispatchers.IO) {
             runCatching {
-                // 先读取尺寸做降采样，防止超大原图 OOM
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(imageUri)?.use {
                     BitmapFactory.decodeStream(it, null, bounds)
@@ -122,7 +120,7 @@ fun ImageCropDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "单指拖动调整位置，双指捏合缩放画面",
+                    text = "单指拖动查看整张原图，双指捏合缩放取景",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -139,9 +137,10 @@ fun ImageCropDialog(
                         .pointerInput(decodedBitmap) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 val bmp = decodedBitmap ?: return@detectTransformGestures
-                                val newScale = (scale * zoom).coerceIn(1f, 4f)
+                                val newScale = (scale * zoom).coerceIn(1f, 5f)
                                 val vw = boxSize.width.toFloat().coerceAtLeast(1f)
                                 val vh = boxSize.height.toFloat().coerceAtLeast(1f)
+                                // 短边铺满取景框，保证长边完整可拖动且永不露黑边
                                 val baseScale = max(vw / bmp.width, vh / bmp.height)
                                 val renderedW = bmp.width * baseScale * newScale
                                 val renderedH = bmp.height * baseScale * newScale
@@ -160,24 +159,22 @@ fun ImageCropDialog(
                         loadFailed -> Text("图片读取失败，请重试", color = Color.White)
                         bmp == null -> CircularProgressIndicator()
                         else -> {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "裁剪预览",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationX = offsetX
-                                        translationY = offsetY
-                                    }
-                            )
-
-                            // 取景框遮罩与辅助线
+                            // 直接用原生 Matrix 绘制完整原图（零预裁剪），与导出算法 100% 一致
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 val w = size.width
                                 val h = size.height
+                                val baseScale = max(w / bmp.width, h / bmp.height)
+                                val totalScale = baseScale * scale
+                                val matrix = Matrix().apply {
+                                    postTranslate(-bmp.width / 2f, -bmp.height / 2f)
+                                    postScale(totalScale, totalScale)
+                                    postTranslate(w / 2f + offsetX, h / 2f + offsetY)
+                                }
+                                drawIntoCanvas { canvas ->
+                                    canvas.nativeCanvas.drawBitmap(bmp, matrix, drawPaint)
+                                }
+
+                                // 叠加取景框遮罩与辅助线
                                 if (circularOverlay) {
                                     val circlePath = Path().apply {
                                         addOval(Rect(0f, 0f, w, h))
@@ -191,7 +188,6 @@ fun ImageCropDialog(
                                         style = Stroke(width = 1.5.dp.toPx())
                                     )
                                 } else {
-                                    // 九宫格参考线 + 边框
                                     val lineColor = Color.White.copy(alpha = 0.35f)
                                     val strokeW = 1.dp.toPx()
                                     for (i in 1..2) {
@@ -247,7 +243,7 @@ fun ImageCropDialog(
     }
 }
 
-/** 按当前预览变换矩阵精确渲染裁剪后的正方形 JPEG */
+/** 按预览完全一致的 Matrix 精准导出裁剪后的正方形 JPEG */
 private fun renderCroppedJpeg(
     source: Bitmap,
     viewSizePx: Int,
@@ -261,17 +257,15 @@ private fun renderCroppedJpeg(
     val vf = viewSizePx.toFloat()
     val baseScale = max(vf / source.width, vf / source.height)
     val ratio = outputSize.toFloat() / vf
+    val totalScale = baseScale * userScale * ratio
 
     val matrix = Matrix().apply {
-        // 先将原图中心移到原点
         postTranslate(-source.width / 2f, -source.height / 2f)
-        // 应用 ContentScale.Crop 基础缩放 + 用户双指缩放 + 输出分辨率比例
-        val totalScale = baseScale * userScale * ratio
         postScale(totalScale, totalScale)
-        // 应用用户拖拽偏移并移至输出画布中心
         postTranslate(outputSize / 2f + offsetX * ratio, outputSize / 2f + offsetY * ratio)
     }
-    canvas.drawBitmap(source, matrix, null)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    canvas.drawBitmap(source, matrix, paint)
     val baos = ByteArrayOutputStream()
     out.compress(Bitmap.CompressFormat.JPEG, 92, baos)
     out.recycle()

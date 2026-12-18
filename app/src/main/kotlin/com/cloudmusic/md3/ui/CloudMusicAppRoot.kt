@@ -193,7 +193,11 @@ fun CloudMusicAppRoot(
                     popExitTransition = { motion.detailPopExitTransition(preferZoom = true) }
                 ) { entry ->
                     val id = entry.arguments?.getLong("playlistId") ?: 0L
-                    PlaylistDetailScreen(playlistId = id, onBack = { navController.popBackStack() })
+                    PlaylistDetailScreen(
+                        playlistId = id,
+                        onBack = { navController.popBackStack() },
+                        onOpenArtist = ::openArtist
+                    )
                 }
 
                 composable(
