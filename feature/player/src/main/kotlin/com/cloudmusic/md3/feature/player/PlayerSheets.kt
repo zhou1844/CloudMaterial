@@ -1,5 +1,7 @@
 package com.cloudmusic.md3.feature.player
 
+import android.content.Context
+import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,11 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.rounded.VolumeDown
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -619,6 +626,7 @@ internal fun FloorRepliesSheetContent(
     }
 }
 
+/** 播放页二级菜单（纯正 MD3 胶囊网格风格，宽松透气） */
 @Composable
 internal fun SecondaryMenuSheetContent(
     track: Track?,
@@ -628,6 +636,7 @@ internal fun SecondaryMenuSheetContent(
     onOpenArtistPicker: () -> Unit,
     onOpenQuality: () -> Unit = {},
     onOpenListenTogether: () -> Unit = {},
+    onShareTrack: () -> Unit = {},
     onDownloadCover: () -> Unit,
     onOpenEq: () -> Unit,
     onDownloadTrack: () -> Unit
@@ -636,67 +645,239 @@ internal fun SecondaryMenuSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 28.dp)
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = track?.name ?: "实用工具菜单",
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
-        Spacer(Modifier.height(6.dp))
-        ListItem(
-            leadingContent = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
-            headlineContent = { Text("切换播放音质") },
-            supportingContent = { Text(if (currentQualityLabel.isNotBlank()) "当前：$currentQualityLabel" else "选择无损 / Hi-Res / 超清母带") },
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onOpenQuality)
-        )
-        ListItem(
-            leadingContent = { Icon(Icons.Rounded.People, contentDescription = null) },
-            headlineContent = { Text(if (isInTogetherRoom) "一起听（连接中）" else "一起听") },
-            supportingContent = { Text("创建或加入网易云官方一起听房间，实时同步切歌与进度") },
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onOpenListenTogether)
-        )
-        if (validArtists.size == 1) {
-            val single = validArtists.first()
-            ListItem(
-                leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                headlineContent = { Text("查看歌手：${single.name}") },
-                supportingContent = { Text("进入歌手主页浏览热门歌曲与专辑") },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onOpenArtist(single.id) }
+        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+            Text(
+                text = track?.name ?: "更多操作",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        } else if (validArtists.size >= 2) {
-            ListItem(
-                leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                headlineContent = { Text("查看歌手") },
-                supportingContent = { Text("共 ${validArtists.size} 位合作歌手，点击选择查看主页") },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenArtistPicker)
+            if (!track?.artistText.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = track!!.artistText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
+
+        // 第 1 行：一起听 | 分享歌曲
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Md3MenuCapsule(
+                icon = Icons.Rounded.People,
+                label = if (isInTogetherRoom) "一起听中" else "一起听",
+                highlighted = isInTogetherRoom,
+                onClick = onOpenListenTogether,
+                modifier = Modifier.weight(1f)
+            )
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Share,
+                label = "分享歌曲",
+                onClick = onShareTrack,
+                modifier = Modifier.weight(1f)
             )
         }
-        ListItem(
-            leadingContent = { Icon(Icons.Rounded.Image, contentDescription = null) },
-            headlineContent = { Text("下载高清歌曲封面") },
-            supportingContent = { Text("保存原图至系统相册 Pictures/CloudMaterial") },
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onDownloadCover)
+
+        // 第 2 行：切换音质 | 查看歌手
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Md3MenuCapsule(
+                icon = Icons.Rounded.HighQuality,
+                label = if (currentQualityLabel.isNotBlank()) "音质 · $currentQualityLabel" else "切换音质",
+                onClick = onOpenQuality,
+                modifier = Modifier.weight(1f)
+            )
+            if (validArtists.isNotEmpty()) {
+                Md3MenuCapsule(
+                    icon = Icons.Rounded.Person,
+                    label = if (validArtists.size == 1) "歌手主页" else "查看歌手 (${validArtists.size})",
+                    onClick = {
+                        if (validArtists.size == 1) onOpenArtist(validArtists.first().id)
+                        else onOpenArtistPicker()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Md3MenuCapsule(
+                    icon = Icons.Rounded.Image,
+                    label = "保存封面",
+                    onClick = onDownloadCover,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 第 3 行：音效均衡器 | 下载歌曲
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Equalizer,
+                label = "音效均衡器",
+                onClick = onOpenEq,
+                modifier = Modifier.weight(1f)
+            )
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Download,
+                label = "下载歌曲",
+                onClick = onDownloadTrack,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // 第 4 行（存在歌手时展示保存高清封面胶囊）
+        if (validArtists.isNotEmpty()) {
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Image,
+                label = "保存高清歌曲封面",
+                onClick = onDownloadCover,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun Md3MenuCapsule(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (highlighted) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = if (highlighted) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(containerColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(20.dp)
         )
-        ListItem(
-            leadingContent = { Icon(Icons.Rounded.Equalizer, contentDescription = null) },
-            headlineContent = { Text("调音效与预设均衡器 (10 段 EQ)") },
-            supportingContent = { Text("31Hz–16kHz 均衡调节、重低音、3D 环绕与预设库") },
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onOpenEq)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        ListItem(
-            leadingContent = { Icon(Icons.Rounded.Download, contentDescription = null) },
-            headlineContent = { Text("下载当前歌曲（含离线歌词）") },
-            supportingContent = { Text("按下载音质保存至本地曲库") },
-            modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onDownloadTrack)
-        )
+    }
+}
+
+/** 媒体音量调节面板（直接联动系统 AudioManager 媒体音量） */
+@Composable
+internal fun VolumeControlSheetContent() {
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    val maxVolume = remember(audioManager) {
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    }
+    var currentVol by remember {
+        mutableStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat())
+    }
+    var lastNonZeroVol by remember {
+        mutableStateOf(currentVol.takeIf { it > 0f } ?: (maxVolume * 0.5f))
+    }
+    val percent = ((currentVol / maxVolume) * 100f).toInt().coerceIn(0, 100)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "媒体音量",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "$percent%",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IconButton(
+                onClick = {
+                    val target = if (currentVol > 0f) {
+                        lastNonZeroVol = currentVol
+                        0
+                    } else {
+                        lastNonZeroVol.toInt().coerceAtLeast(1)
+                    }
+                    currentVol = target.toFloat()
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                }
+            ) {
+                Icon(
+                    imageVector = when {
+                        percent == 0 -> Icons.Rounded.VolumeOff
+                        percent < 45 -> Icons.Rounded.VolumeDown
+                        else -> Icons.Rounded.VolumeUp
+                    },
+                    contentDescription = "静音/恢复音量",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Slider(
+                value = currentVol,
+                onValueChange = { v ->
+                    currentVol = v
+                    val idx = v.toInt().coerceIn(0, maxVolume)
+                    if (idx > 0) lastNonZeroVol = idx.toFloat()
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+                },
+                valueRange = 0f..maxVolume.toFloat(),
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 

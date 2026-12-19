@@ -65,6 +65,9 @@ class ListenTogetherManager @Inject constructor(
     private var hasCompletedInitialSync: Boolean = false
     private var isRoomHost: Boolean = false
     private var lastCommandWasLocal: Boolean = false
+    private var lastObservedRemoteSongId: Long = 0L
+    private var lastObservedRemoteProgressMs: Long = -1L
+    private var lastObservedRemoteAtMs: Long = 0L
 
     init {
         // 一起听进行中时，全局拦截外部歌单/搜索/推荐点击播放，直接改为加入一起听共同列表
@@ -399,6 +402,9 @@ class ListenTogetherManager @Inject constructor(
         hasCompletedInitialSync = false
         isRoomHost = false
         lastCommandWasLocal = false
+        lastObservedRemoteSongId = 0L
+        lastObservedRemoteProgressMs = -1L
+        lastObservedRemoteAtMs = 0L
     }
 
     private fun startSyncLoop(roomId: String) {
@@ -491,6 +497,10 @@ class ListenTogetherManager @Inject constructor(
         }
 
         // 3. 合并心跳与快照播控态，同步对方的切歌 / 暂停 / 播放 / 进度
+        // 等待好友加入阶段（房间人数 < 2）绝不回滚本地进度，避免单人等待时被初始进度反复拉回
+        val memberCount = _room.value?.members?.size ?: 0
+        if (memberCount < 2) return
+
         val now = System.currentTimeMillis()
         if (now - lastLocalActionMs < 2_500L) return
 
@@ -523,6 +533,31 @@ class ListenTogetherManager @Inject constructor(
         val isNewSeq = playInfo.clientSeq > 0L && playInfo.clientSeq > lastAppliedRemoteSeq
         val isInitialSync = !hasCompletedInitialSync
         val remotePlayingChanged = lastRemotePlaying != null && playInfo.isPlaying != lastRemotePlaying
+
+        // 检测对方是否主动拖动了进度条（即便服务端未返回递增 clientSeq，通过对比远端进度跳变 > 4 秒也能精准捕捉）
+        val remoteSeekDetected = if (
+            sameSong &&
+            playInfo.progressMs > 0L &&
+            lastObservedRemoteProgressMs >= 0L &&
+            lastObservedRemoteSongId == (currentState.currentTrack?.id ?: 0L)
+        ) {
+            val elapsedMs = (now - lastObservedRemoteAtMs).coerceIn(0L, 15_000L)
+            val expectedRemoteMs = if (lastRemotePlaying == false) {
+                lastObservedRemoteProgressMs
+            } else {
+                lastObservedRemoteProgressMs + elapsedMs
+            }
+            kotlin.math.abs(playInfo.progressMs - expectedRemoteMs) > 4_000L &&
+                kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 3_500L
+        } else {
+            false
+        }
+
+        if (playInfo.progressMs > 0L) {
+            lastObservedRemoteSongId = if (playInfo.songId > 0L) playInfo.songId else (currentState.currentTrack?.id ?: 0L)
+            lastObservedRemoteProgressMs = playInfo.progressMs
+            lastObservedRemoteAtMs = now
+        }
 
         // 始终同步推进本地 clientSeq，防止低于服务端序号导致拖动/播控被官方端忽略
         if (playInfo.clientSeq > clientSeq) {
@@ -574,8 +609,8 @@ class ListenTogetherManager @Inject constructor(
             return
         }
 
-        // 同一首歌：仅在「首次对齐 / 收到新指令序号 / 远端播放状态实际变化」时同步暂停或播放与进度
-        if (isInitialSync || isNewSeq || remotePlayingChanged) {
+        // 同一首歌：在「首次对齐 / 收到新指令序号 / 远端播放态变化 / 检测到对方拖动进度」时立刻同步
+        if (isInitialSync || isNewSeq || remotePlayingChanged || remoteSeekDetected) {
             hasCompletedInitialSync = true
             lastRemotePlaying = playInfo.isPlaying
             lastCommandWasLocal = false

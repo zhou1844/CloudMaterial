@@ -620,7 +620,9 @@ fun PlaylistDetailScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val canEditCover = state.isOwnerPlaylist && playlistId > 0L
+                        val isLikedMusicPlaylist = detail.summary.isLikedPlaylist ||
+                            detail.summary.name.endsWith("喜欢的音乐")
+                        val canEditCover = state.isOwnerPlaylist && playlistId > 0L && !isLikedMusicPlaylist
                         val hasCover = detail.summary.coverUrl.isNotBlank()
                         Box(
                             modifier = Modifier
@@ -1222,10 +1224,13 @@ fun PlaylistDetailScreen(
         }
     }
 
-    // 歌单封面操作菜单（保存高清封面 / 裁剪并更换封面）
+    // 歌单封面操作菜单（保存高清封面 / 裁剪并更换封面；我喜欢的音乐禁止更换封面）
     if (showCoverMenuSheet) {
-        val canEditCover = state.isOwnerPlaylist && playlistId > 0L
-        val hasCover = !state.detail?.summary?.coverUrl.isNullOrBlank()
+        val summary = state.detail?.summary
+        val isLikedMusicPlaylist = summary?.isLikedPlaylist == true ||
+            summary?.name?.endsWith("喜欢的音乐") == true
+        val canEditCover = state.isOwnerPlaylist && playlistId > 0L && !isLikedMusicPlaylist
+        val hasCover = !summary?.coverUrl.isNullOrBlank()
         ModalBottomSheet(onDismissRequest = { showCoverMenuSheet = false }) {
             Column(
                 modifier = Modifier

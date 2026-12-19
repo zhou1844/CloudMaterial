@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -154,6 +155,7 @@ fun FullPlayerScreen(
     var showEqSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showArtistPicker by remember { mutableStateOf(false) }
+    var showVolumeSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var pendingAddToPlaylistTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
     var showTogetherSheet by remember { mutableStateOf(false) }
@@ -216,59 +218,25 @@ fun FullPlayerScreen(
                             )
                         }
                     }
+                    // 顶部居中音质徽章与音效状态（一起听入口已移至二级菜单，双人头像仍保留展示）
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showQualitySheet = true }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        // 顶部音质切换徽章
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { showQualitySheet = true }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            QualityBadgePill(
-                                text = playerState.activePlaybackUrl?.actualQuality?.shortBadge
-                                    ?: playerState.preferredQuality.shortBadge
-                            )
-                            if (effectConfig.enabled) {
-                                Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    Icons.Rounded.GraphicEq,
-                                    contentDescription = "音效已开启",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        // 网易云官方「一起听」快捷入口胶囊
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (togetherRoom != null) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.10f)
-                                    }
-                                )
-                                .clickable { showTogetherSheet = true }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) {
+                        QualityBadgePill(
+                            text = playerState.activePlaybackUrl?.actualQuality?.shortBadge
+                                ?: playerState.preferredQuality.shortBadge
+                        )
+                        if (effectConfig.enabled) {
+                            Spacer(Modifier.width(6.dp))
                             Icon(
-                                imageVector = Icons.Rounded.People,
-                                contentDescription = "一起听",
-                                tint = if (togetherRoom != null) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.88f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (togetherRoom != null) "一起听中" else "一起听",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (togetherRoom != null) MaterialTheme.colorScheme.onPrimaryContainer else Color.White.copy(alpha = 0.88f),
-                                fontWeight = FontWeight.SemiBold
+                                Icons.Rounded.GraphicEq,
+                                contentDescription = "音效已开启",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -505,19 +473,10 @@ fun FullPlayerScreen(
                             tint = if (effectConfig.enabled) MaterialTheme.colorScheme.primary else Color.White
                         )
                     }
-                    IconButton(onClick = {
-                        val shareUrl = "https://music.163.com/song?id=${track.id}"
-                        val shareText = "分享单曲《${track.name}》- ${track.artistText}：$shareUrl"
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, track.name)
-                            putExtra(Intent.EXTRA_TEXT, shareText)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "分享歌曲链接"))
-                    }) {
+                    IconButton(onClick = { showVolumeSheet = true }) {
                         Icon(
-                            Icons.Rounded.Share,
-                            contentDescription = "分享歌曲链接",
+                            Icons.Rounded.VolumeUp,
+                            contentDescription = "调整音量",
                             tint = Color.White
                         )
                     }
@@ -716,7 +675,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // 二级实用菜单（查看歌手、切换音质、一起听、下载封面、音效、下载歌曲）
+    // 二级实用菜单（MD3 胶囊风格：一起听、分享、查看歌手、音质、音效、下载、封面）
     if (showSecondaryMenuSheet) {
         val currentQualityLabel = (playerState.activePlaybackUrl?.actualQuality ?: playerState.preferredQuality).label
         ModalBottomSheet(onDismissRequest = { showSecondaryMenuSheet = false }) {
@@ -740,6 +699,19 @@ fun FullPlayerScreen(
                 onOpenListenTogether = {
                     showSecondaryMenuSheet = false
                     showTogetherSheet = true
+                },
+                onShareTrack = {
+                    showSecondaryMenuSheet = false
+                    track?.let { t ->
+                        val shareUrl = "https://music.163.com/song?id=${t.id}"
+                        val shareText = "分享单曲《${t.name}》- ${t.artistText}：$shareUrl"
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, t.name)
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "分享歌曲链接"))
+                    }
                 },
                 onDownloadCover = {
                     showSecondaryMenuSheet = false
@@ -798,6 +770,13 @@ fun FullPlayerScreen(
                 onUpdateConfig = { viewModel.playerController.updateAudioEffect(it) },
                 onSaveCustomPreset = { viewModel.playerController.saveCustomEqPreset(it) }
             )
+        }
+    }
+
+    // 媒体音量调节弹窗
+    if (showVolumeSheet) {
+        ModalBottomSheet(onDismissRequest = { showVolumeSheet = false }) {
+            VolumeControlSheetContent()
         }
     }
 
