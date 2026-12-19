@@ -579,7 +579,13 @@ fun UserDetailScreen(
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(user.nickname, style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        text = user.nickname,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
                                     if (user.vip.isVip) {
                                         Spacer(Modifier.width(8.dp))
                                         VipBadgePill(text = user.vip.badgeText)

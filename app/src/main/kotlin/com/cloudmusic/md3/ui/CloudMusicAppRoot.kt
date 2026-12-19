@@ -81,16 +81,18 @@ fun CloudMusicAppRoot(
 
     var showFullPlayer by remember { mutableStateOf(false) }
     var returnToPlayerComments by remember { mutableStateOf(false) }
+    var returnOriginRoute by remember { mutableStateOf<String?>(null) }
     var hasVisitedUserDetail by remember { mutableStateOf(false) }
     var pendingReopenComments by remember { mutableStateOf(false) }
 
-    // 从评论区进入他人主页后，返回时自动恢复播放界面并原位重新打开评论区
+    // 从评论区进入他人主页后，仅在真正返回到离开前的原始页面时才恢复播放界面与评论区（进入主页内歌单/专辑不误触）
     LaunchedEffect(currentRoute) {
         if (returnToPlayerComments) {
             if (currentRoute == ROUTE_USER_DETAIL) {
                 hasVisitedUserDetail = true
-            } else if (hasVisitedUserDetail) {
+            } else if (hasVisitedUserDetail && currentRoute == returnOriginRoute) {
                 returnToPlayerComments = false
+                returnOriginRoute = null
                 hasVisitedUserDetail = false
                 pendingReopenComments = true
                 showFullPlayer = true
@@ -324,6 +326,8 @@ fun CloudMusicAppRoot(
                     onOpenArtist = ::openArtist,
                     onOpenUserProfile = ::openUser,
                     onOpenUserProfileFromComments = { uid ->
+                        returnOriginRoute = currentRoute
+                        hasVisitedUserDetail = false
                         returnToPlayerComments = true
                         showFullPlayer = false
                         openUser(uid)

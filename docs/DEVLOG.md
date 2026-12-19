@@ -512,3 +512,4 @@
 - **长按红心「添加到歌单」重构为 MD3 胶囊风格**：歌单选项采用圆角胶囊行 + 圆形封面 + 右侧曲目计数，视觉干净通透。
 - **歌手主页「热门单曲 / 专辑」增加双向丝滑动效**：分段胶囊新增弹性滑行指示块（`animateDpAsState` + `spring`），下方列表接入 `AnimatedContent` 左右滑入滑出过渡动效。
 - **彻底修复播放页大封面与歌词左上角小封面偶发加载空白**：大封面与歌词小封面统一共享同一 `ImageRequest` 与 `memoryCacheKey`（切换封面/歌词 0ms 直接复用内存位图不再取消重下），且当 `?param=800y800` 异常时自动回退原图 URL。
+- **修复「黑胶 VIP」徽章换行挤压与他人主页点进歌单误跳回评论区**：`VipBadgePill` 增加 `maxLines = 1, softWrap = false`，他人主页昵称增加 `weight(1f, fill = false)` 省略防挤压；`CloudMusicAppRoot` 仅在真正返回至 `returnOriginRoute` 时才恢复播放页与评论区，在他人主页继续点进歌单不再误触回弹。

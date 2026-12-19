@@ -121,7 +121,9 @@ fun VipBadgePill(
             text = text.ifBlank { "黑胶 VIP" },
             style = MaterialTheme.typography.labelSmall,
             color = Color(0xFFFFD699),
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
