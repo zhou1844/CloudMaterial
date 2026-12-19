@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -1116,12 +1117,14 @@ internal fun ListenTogetherSheetContent(
     }
 }
 
-/** 一起听共享歌单面板（支持单曲喜欢、收藏进其他歌单、切歌与移出） */
+/** 一起听共享歌单面板（支持共同喜好推荐 +10 首、单曲喜欢、收藏进其他歌单、切歌与移出） */
 @Composable
 internal fun TogetherSharedQueueSheetContent(
     tracks: List<Track>,
     activeTrackId: Long?,
     likedTrackIds: Set<Long>,
+    isRecommending: Boolean,
+    onRecommendSharedTracks: () -> Unit,
     onPlayTrack: (Track) -> Unit,
     onToggleLike: (Track) -> Unit,
     onCollectToPlaylist: (Track) -> Unit,
@@ -1141,12 +1144,59 @@ internal fun TogetherSharedQueueSheetContent(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
         Text(
-            text = "点击歌曲同步切歌，可在外部歌单点「⋮」继续往一起听列表点歌",
+            text = "点击歌曲同步切歌，在外部点击任意歌曲可直接加入此列表",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
+        // 根据共同喜好推荐（一键加入 10 首共同风格歌曲）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
+                .clickable(enabled = !isRecommending, onClick = onRecommendSharedTracks)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (isRecommending) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isRecommending) "正在挑选共同风格歌曲..." else "根据共同喜好推荐",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = "一键加入 10 首共同风格感兴趣的歌曲",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                )
+            }
+            Text(
+                text = "+10 首",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         if (tracks.isEmpty()) {
             Box(
                 modifier = Modifier

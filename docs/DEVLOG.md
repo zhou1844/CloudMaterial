@@ -449,3 +449,14 @@
   - `ListenTogetherApi.sendHeartbeat()` 解析并回传服务端返回的心跳实时播控状态，与 `sync/playlist/get`、`status/get` 三路互补；
   - `PlayerController` 新增显式 `setPlaying(Boolean)` 避免 `togglePlayPause()` 竞态反转，远端切歌后同步对齐暂停态与播放进度；
   - 播放页点击暂停/播放与拖动进度条显式携带目标 `overridePlaying` 与 `overrideProgressMs` 上报服务端，避免上报旧状态。
+
+### 12. 修复中途开一起听循环拉进度、全局外部点歌拦截与「根据共同喜好推荐 +10 首」（CloudMaterial v0.1）
+- **根治中途开一起听导致的无限暂停/播放/拉进度循环**：
+  - `createRoom()` 建房时与好友首次加入房间瞬间，房主立刻向服务端上报当前精确进度与播放/暂停态，确保对方加入即秒对齐；
+  - `PlayerController` 新增 `playTracksDirect(..., startPositionMs, autoPlay)` 与 `loadAndPlay(..., autoPlay)`，一步完成带起播位置与自动/暂停态加载；
+  - `ListenTogetherManager` 引入缓冲态保护（`isBuffering` 期间不反复拉扯）、`lastRemotePlaying` 变化检测、8 秒漂移校准冷却与 6 秒容差，彻底消除双端心跳互拉循环。
+- **一起听期间全局拦截外部直接播放 → 改为直接加入一起听列表**：
+  - `PlayerController.onExternalPlayIntercept` 统一接管全应用歌单/搜索/推荐/云盘/歌手/专辑的点击事件：一起听进行中点击外部任意歌曲不再打断当前同步播放，直接加入一起听专属列表并弹出顶部灵动岛提示。
+- **一起听列表新增「根据共同喜好推荐（+10 首）」**：
+  - `ListenTogetherApi` 新增 `/api/v1/discovery/simiSong` 相似风格推荐接口；
+  - `ListenTogetherManager.recommendSharedTracks(10)` 以当前一起听曲目为种子拉取相似风格歌曲（辅以每日推荐与私人 FM 去重补足 10 首），一键加入共同列表并同步给对方。

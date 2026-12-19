@@ -131,6 +131,7 @@ fun FullPlayerScreen(
     val togetherRoom by viewModel.togetherRoom.collectAsStateWithLifecycle()
     val togetherSharedQueue by viewModel.togetherSharedQueue.collectAsStateWithLifecycle()
     val isTogetherBusy by viewModel.isTogetherBusy.collectAsStateWithLifecycle()
+    val isTogetherRecommending by viewModel.isTogetherRecommending.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
 
     BackHandler(enabled = !isRoamMode, onBack = onDismiss)
@@ -808,6 +809,8 @@ fun FullPlayerScreen(
                     tracks = togetherSharedQueue,
                     activeTrackId = playerState.currentTrack?.id,
                     likedTrackIds = likedIds,
+                    isRecommending = isTogetherRecommending,
+                    onRecommendSharedTracks = { viewModel.recommendTogetherSharedTracks() },
                     onPlayTrack = { selected ->
                         viewModel.playTogetherSharedTrack(selected)
                         showQueueSheet = false

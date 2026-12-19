@@ -365,6 +365,18 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
         log.i("Ended ListenTogether room=$roomId")
     }
 
+    /** 拉取与指定曲目风格相近的相似推荐歌曲（用于一起听共同喜好推荐） */
+    suspend fun fetchSimiSongs(songId: Long): List<com.cloudmusic.md3.core.model.Track> {
+        val root = client.postEapi(
+            apiPath = "/api/v1/discovery/simiSong",
+            params = mapOf("songid" to JsonPrimitive(songId)),
+            checkBusinessCode = false
+        )
+        return root.arr("songs")
+            ?.mapNotNull { (it as? JsonObject)?.let { obj -> JsonParsers.parseTrack(obj) } }
+            .orEmpty()
+    }
+
     private fun extractSongIds(arr: JsonArray?): List<Long> =
         arr?.mapNotNull { runCatching { it.jsonPrimitive.content.toLongOrNull() }.getOrNull() }.orEmpty()
 

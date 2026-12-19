@@ -127,11 +127,17 @@ class PlayerViewModel @Inject constructor(
     val togetherRoom: StateFlow<ListenTogetherRoom?> = listenTogetherManager.room
     val togetherSharedQueue: StateFlow<List<Track>> = listenTogetherManager.sharedQueue
     val isTogetherBusy: StateFlow<Boolean> = listenTogetherManager.isBusy
+    val isTogetherRecommending: StateFlow<Boolean> = listenTogetherManager.isRecommending
 
     init {
         viewModelScope.launch {
             listenTogetherManager.roomClosedEvents.collect { msg ->
                 DynamicIslandNotifier.post(msg, type = DynamicPillType.SUCCESS, durationMs = 2600L)
+            }
+        }
+        viewModelScope.launch {
+            listenTogetherManager.pillEvents.collect { (title, subtitle) ->
+                DynamicIslandNotifier.post(title, subtitle, DynamicPillType.SUCCESS, durationMs = 2200L)
             }
         }
     }
@@ -202,6 +208,10 @@ class PlayerViewModel @Inject constructor(
 
     fun removeTogetherSharedTrack(trackId: Long) {
         listenTogetherManager.removeTrackFromSharedQueue(trackId)
+    }
+
+    fun recommendTogetherSharedTracks() {
+        listenTogetherManager.recommendSharedTracks(10)
     }
 
     /** 对任意指定曲目执行账户级喜欢/取消喜欢（一起听共同歌单使用） */

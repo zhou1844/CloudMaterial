@@ -42,24 +42,50 @@ class ListenTogetherManager @Inject constructor(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isRecommending = MutableStateFlow(false)
+    val isRecommending: StateFlow<Boolean> = _isRecommending.asStateFlow()
+
     /** 房间被对方结束时的事件通知 */
     private val _roomClosedEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val roomClosedEvents: SharedFlow<String> = _roomClosedEvents.asSharedFlow()
+
+    /** 顶部灵动岛提示事件（title to subtitle） */
+    private val _pillEvents = MutableSharedFlow<Pair<String, String?>>(extraBufferCapacity = 8)
+    val pillEvents: SharedFlow<Pair<String, String?>> = _pillEvents.asSharedFlow()
 
     private var syncJob: Job? = null
     private var clientSeq: Long = 1L
     private var playlistVersion: Long = 1L
     private var lastLocalActionMs: Long = 0L
     private var lastLocalPlaylistEditMs: Long = 0L
+    private var lastRemoteSyncMs: Long = 0L
     private var lastSyncedQueueIds: List<Long> = emptyList()
     private var lastAppliedRemoteSeq: Long = -1L
+    private var lastRemotePlaying: Boolean? = null
+    private var hasCompletedInitialSync: Boolean = false
+    private var isRoomHost: Boolean = false
 
     init {
+        // 一起听进行中时，全局拦截外部歌单/搜索/推荐点击播放，直接改为加入一起听共同列表
+        playerController.onExternalPlayIntercept = { tappedTrack ->
+            if (_room.value != null) {
+                val alreadyIn = _sharedQueue.value.any { it.id == tappedTrack.id }
+                addTrackToSharedQueue(tappedTrack)
+                _pillEvents.tryEmit(
+                    (if (alreadyIn) "歌曲已在一起听列表中" else "已加入一起听列表") to tappedTrack.name
+                )
+                true
+            } else {
+                false
+            }
+        }
+
         if (ncmClient.isLoggedIn) {
             scope.launch(Dispatchers.IO) {
                 when (val res = ncmClient.listenTogether.fetchStatusResult()) {
                     is TogetherStatusResult.InRoom -> {
                         _room.value = res.room
+                        hasCompletedInitialSync = false
                         startSyncLoop(res.room.roomId)
                     }
                     else -> Unit
@@ -68,16 +94,21 @@ class ListenTogetherManager @Inject constructor(
         }
     }
 
-    /** 创建官方一起听房间（初始共同歌单仅放入当前播放歌曲，简洁清爽） */
+    /** 创建官方一起听房间（初始共同歌单仅放入当前播放歌曲，并立即同步当前播放进度） */
     suspend fun createRoom(inviterId: Long): Result<ListenTogetherRoom> {
-        val track = playerController.playerState.value.currentTrack
+        val state = playerController.playerState.value
+        val track = state.currentTrack
             ?: return Result.failure(IllegalStateException("请先播放一首歌曲再开启一起听"))
         _isBusy.value = true
         return runCatching {
             val created = ncmClient.listenTogether.createRoom(track.id, inviterId)
+            isRoomHost = true
+            hasCompletedInitialSync = true
             playlistVersion = 1L
             clientSeq = 1L
             lastAppliedRemoteSeq = -1L
+            lastRemotePlaying = state.isPlaying
+            lastLocalActionMs = System.currentTimeMillis()
             val initialQueue = listOf(track)
             _sharedQueue.value = initialQueue
             lastSyncedQueueIds = listOf(track.id)
@@ -89,6 +120,18 @@ class ListenTogetherManager @Inject constructor(
                     trackIds = lastSyncedQueueIds,
                     currentTrackId = track.id,
                     version = playlistVersion++
+                )
+            }
+            // 歌曲听到一半开一起听时，立刻向服务端上报当前精确进度与播放/暂停态，避免对方加入后进度冲突
+            runCatching {
+                ncmClient.listenTogether.reportPlayCommand(
+                    roomId = created.roomId,
+                    commandType = if (state.isPlaying) "PLAY" else "PAUSE",
+                    formerSongId = track.id,
+                    targetSongId = track.id,
+                    progressMs = state.positionMs,
+                    isPlaying = state.isPlaying,
+                    clientSeq = ++clientSeq
                 )
             }
             val hydrated = when (val st = ncmClient.listenTogether.fetchStatusResult()) {
@@ -111,11 +154,14 @@ class ListenTogetherManager @Inject constructor(
             val joinable = ncmClient.listenTogether.checkRoom(roomId)
             if (!joinable) error("该房间已结束或不可加入")
 
-            // 正式调用 /api/listentogether/accept 加入房间
             ncmClient.listenTogether.acceptRoom(roomId, inviterId)
+            isRoomHost = false
+            hasCompletedInitialSync = false
             lastAppliedRemoteSeq = -1L
+            lastRemotePlaying = null
             lastLocalActionMs = 0L
             lastLocalPlaylistEditMs = 0L
+            lastRemoteSyncMs = 0L
             lastSyncedQueueIds = emptyList()
 
             val joinedRoom = when (val st = ncmClient.listenTogether.fetchStatusResult()) {
@@ -189,13 +235,93 @@ class ListenTogetherManager @Inject constructor(
         }
     }
 
+    /** 根据共同喜好推荐 10 首风格相近的歌曲并直接加入一起听共同列表 */
+    fun recommendSharedTracks(count: Int = 10) {
+        val active = _room.value ?: return
+        if (_isRecommending.value) return
+        _isRecommending.value = true
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                val existingIds = _sharedQueue.value.map { it.id }.toMutableSet()
+                val candidates = LinkedHashMap<Long, Track>()
+
+                // 1. 以当前一起听歌单中的歌曲作为种子，拉取相似风格推荐
+                val seeds = (_sharedQueue.value.takeLast(3).map { it.id } +
+                    listOfNotNull(playerController.playerState.value.currentTrack?.id)).distinct().take(3)
+                for (seedId in seeds) {
+                    if (candidates.size >= count) break
+                    val simi = runCatching { ncmClient.listenTogether.fetchSimiSongs(seedId) }.getOrDefault(emptyList())
+                    for (t in simi) {
+                        if (t.id !in existingIds && !candidates.containsKey(t.id)) {
+                            candidates[t.id] = t
+                            if (candidates.size >= count) break
+                        }
+                    }
+                }
+
+                // 2. 不足 10 首时从每日推荐补足
+                if (candidates.size < count) {
+                    val daily = runCatching { ncmClient.recommend.fetchDailyRecommendSongs() }.getOrDefault(emptyList())
+                    for (t in daily.shuffled()) {
+                        if (t.id !in existingIds && !candidates.containsKey(t.id)) {
+                            candidates[t.id] = t
+                            if (candidates.size >= count) break
+                        }
+                    }
+                }
+
+                // 3. 若仍不足则从私人 FM 补足
+                var fmTries = 0
+                while (candidates.size < count && fmTries < 3) {
+                    fmTries++
+                    val fm = runCatching { ncmClient.roam.fetchPersonalFm() }.getOrDefault(emptyList())
+                    for (t in fm) {
+                        if (t.id !in existingIds && !candidates.containsKey(t.id)) {
+                            candidates[t.id] = t
+                            if (candidates.size >= count) break
+                        }
+                    }
+                }
+
+                val picked = candidates.values.take(count)
+                if (picked.isEmpty()) {
+                    _pillEvents.tryEmit("暂未获取到推荐歌曲" to "请稍后再试")
+                    return@launch
+                }
+
+                val next = _sharedQueue.value + picked
+                _sharedQueue.value = next
+                val nextIds = next.map { it.id }
+                lastSyncedQueueIds = nextIds
+                lastLocalPlaylistEditMs = System.currentTimeMillis()
+
+                val uid = prefsRepo.preferences.first().lastLoggedInUserId ?: 0L
+                val activeId = playerController.playerState.value.currentTrack?.id ?: next.first().id
+                runCatching {
+                    ncmClient.listenTogether.syncPlaylist(
+                        roomId = active.roomId,
+                        userId = uid,
+                        trackIds = nextIds,
+                        currentTrackId = activeId,
+                        version = ++playlistVersion
+                    )
+                }
+                _pillEvents.tryEmit("已加入 ${picked.size} 首共同喜好推荐" to "双方一起听列表已同步")
+            } finally {
+                _isRecommending.value = false
+            }
+        }
+    }
+
     /** 在一起听共同歌单内切换播放曲目并同步给对方 */
     fun playSharedTrack(track: Track) {
         val formerId = playerController.playerState.value.currentTrack?.id ?: track.id
         val queue = _sharedQueue.value.ifEmpty { listOf(track) }
         val idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         lastLocalActionMs = System.currentTimeMillis()
-        playerController.playTracks(queue, idx)
+        lastRemotePlaying = true
+        playerController.playTracksDirect(queue, idx, startPositionMs = 0L, autoPlay = true)
         reportLocalCommand(
             commandType = "GOTO",
             formerSongId = formerId,
@@ -263,6 +389,9 @@ class ListenTogetherManager @Inject constructor(
         _sharedQueue.value = emptyList()
         lastSyncedQueueIds = emptyList()
         lastAppliedRemoteSeq = -1L
+        lastRemotePlaying = null
+        hasCompletedInitialSync = false
+        isRoomHost = false
     }
 
     private fun startSyncLoop(roomId: String) {
@@ -301,6 +430,24 @@ class ListenTogetherManager @Inject constructor(
                 val prevCount = _room.value?.members?.size ?: 0
                 _room.value = statusRes.room
                 roomSongId = statusRes.room.songId
+                if (prevCount < 2 && statusRes.room.members.size >= 2 && isRoomHost) {
+                    // 好友刚刚加入房主房间：房主主动广播一次当前精确进度与播放/暂停态，确保对方秒对齐
+                    val cur = playerController.playerState.value
+                    cur.currentTrack?.let { activeTrack ->
+                        lastLocalActionMs = System.currentTimeMillis()
+                        runCatching {
+                            ncmClient.listenTogether.reportPlayCommand(
+                                roomId = roomId,
+                                commandType = if (cur.isPlaying) "PLAY" else "PAUSE",
+                                formerSongId = activeTrack.id,
+                                targetSongId = activeTrack.id,
+                                progressMs = cur.positionMs,
+                                isPlaying = cur.isPlaying,
+                                clientSeq = ++clientSeq
+                            )
+                        }
+                    }
+                }
                 if (prevCount >= 2 && statusRes.room.members.size < 2) {
                     _roomClosedEvents.tryEmit("对方已离开一起听房间")
                 }
@@ -362,37 +509,34 @@ class ListenTogetherManager @Inject constructor(
         } ?: return
 
         val currentState = playerController.playerState.value
-        val sameSong = playInfo.songId <= 0L || playInfo.songId == currentState.currentTrack?.id
+        // 播放器正在缓冲中时不反复触发暂停/播放/拉进度，彻底杜绝无限循环
+        if (currentState.isBuffering) return
 
-        if (playInfo.clientSeq > 0L && playInfo.clientSeq == lastAppliedRemoteSeq && sameSong) {
-            if (playInfo.isPlaying != currentState.isPlaying) {
-                scope.launch { playerController.setPlaying(playInfo.isPlaying) }
-            }
-            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 4_000L) {
-                scope.launch { playerController.seekTo(playInfo.progressMs) }
-            }
-            return
-        }
-        if (playInfo.clientSeq > 0L) {
+        val sameSong = playInfo.songId <= 0L || playInfo.songId == currentState.currentTrack?.id
+        val isNewSeq = playInfo.clientSeq > 0L && playInfo.clientSeq > lastAppliedRemoteSeq
+        val isInitialSync = !hasCompletedInitialSync
+        val remotePlayingChanged = lastRemotePlaying != null && playInfo.isPlaying != lastRemotePlaying
+
+        if (playInfo.clientSeq > 0L && playInfo.clientSeq > lastAppliedRemoteSeq) {
             lastAppliedRemoteSeq = playInfo.clientSeq
         }
 
         if (!sameSong && playInfo.songId > 0L) {
+            hasCompletedInitialSync = true
+            lastRemoteSyncMs = now
+            lastRemotePlaying = playInfo.isPlaying
             val queue = _sharedQueue.value
             val inQueueIdx = queue.indexOfFirst { it.id == playInfo.songId }
-            val targetProgress = playInfo.progressMs
+            val targetProgress = playInfo.progressMs.coerceAtLeast(0L)
             val targetPlaying = playInfo.isPlaying
             if (inQueueIdx >= 0) {
                 scope.launch {
-                    playerController.playTracks(queue, inQueueIdx)
-                    if (targetProgress > 2_000L) {
-                        delay(450L)
-                        playerController.seekTo(targetProgress)
-                    }
-                    if (!targetPlaying) {
-                        delay(450L)
-                        playerController.setPlaying(false)
-                    }
+                    playerController.playTracksDirect(
+                        tracks = queue,
+                        startIndex = inQueueIdx,
+                        startPositionMs = targetProgress,
+                        autoPlay = targetPlaying
+                    )
                 }
             } else {
                 val fetched = runCatching {
@@ -400,25 +544,41 @@ class ListenTogetherManager @Inject constructor(
                 }.getOrDefault(emptyList())
                 fetched.firstOrNull()?.let { remoteTrack ->
                     scope.launch {
-                        playerController.playTracks(listOf(remoteTrack), 0)
-                        if (targetProgress > 2_000L) {
-                            delay(450L)
-                            playerController.seekTo(targetProgress)
-                        }
-                        if (!targetPlaying) {
-                            delay(450L)
-                            playerController.setPlaying(false)
-                        }
+                        playerController.playTracksDirect(
+                            tracks = listOf(remoteTrack),
+                            startIndex = 0,
+                            startPositionMs = targetProgress,
+                            autoPlay = targetPlaying
+                        )
                     }
                 }
             }
-        } else {
+            return
+        }
+
+        // 同一首歌：仅在「首次对齐 / 收到新指令序号 / 远端播放状态实际变化」时同步暂停或播放
+        if (isInitialSync || isNewSeq || remotePlayingChanged) {
+            hasCompletedInitialSync = true
+            lastRemotePlaying = playInfo.isPlaying
             if (playInfo.isPlaying != currentState.isPlaying) {
+                lastRemoteSyncMs = now
                 scope.launch { playerController.setPlaying(playInfo.isPlaying) }
             }
-            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 3_500L) {
+            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 3_000L) {
+                lastRemoteSyncMs = now
                 scope.launch { playerController.seekTo(playInfo.progressMs) }
             }
+            return
+        }
+
+        // 常规漂移校准：需满足 8 秒冷却 + 5 秒无本地操作 + 偏差超过 6 秒，避免双端互相拉扯
+        if (playInfo.progressMs > 0L &&
+            now - lastRemoteSyncMs >= 8_000L &&
+            now - lastLocalActionMs >= 5_000L &&
+            kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 6_000L
+        ) {
+            lastRemoteSyncMs = now
+            scope.launch { playerController.seekTo(playInfo.progressMs) }
         }
     }
 }

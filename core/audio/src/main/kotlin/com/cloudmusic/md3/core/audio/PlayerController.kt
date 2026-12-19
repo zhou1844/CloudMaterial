@@ -154,18 +154,35 @@ class PlayerController @Inject constructor(
         })
     }
 
+    /** 外部点击播放拦截器（一起听进行中时，外部点歌改为加入一起听共同列表而非打断当前播放） */
+    var onExternalPlayIntercept: ((Track) -> Boolean)? = null
+
     fun playTracks(tracks: List<Track>, startIndex: Int = 0) {
+        if (tracks.isEmpty()) return
+        val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        val target = tracks[safeIndex]
+        if (onExternalPlayIntercept?.invoke(target) == true) return
+        playTracksDirect(tracks, safeIndex, startPositionMs = 0L, autoPlay = true)
+    }
+
+    /** 绕过外部拦截直接播放（供一起听内部切歌与远端同步使用，支持精确起播位置与自动播放控制） */
+    fun playTracksDirect(
+        tracks: List<Track>,
+        startIndex: Int = 0,
+        startPositionMs: Long = 0L,
+        autoPlay: Boolean = true
+    ) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         val target = tracks[safeIndex]
         val existing = _playerState.value
 
         // 再次点击当前曲目不从头重播
-        if (existing.currentTrack?.id == target.id) {
+        if (existing.currentTrack?.id == target.id && startPositionMs == 0L && autoPlay) {
             _playerState.update { it.copy(queue = tracks, currentIndex = safeIndex) }
             if (!exoPlayer.isPlaying) {
                 if (exoPlayer.playbackState == Player.STATE_IDLE) {
-                    loadAndPlay(target, startPositionMs = existing.positionMs)
+                    loadAndPlay(target, startPositionMs = existing.positionMs, autoPlay = true)
                 } else {
                     exoPlayer.play()
                 }
@@ -178,23 +195,24 @@ class PlayerController @Inject constructor(
                 queue = tracks,
                 currentIndex = safeIndex,
                 currentTrack = target,
-                positionMs = 0L,
+                positionMs = startPositionMs,
                 durationMs = target.durationMs,
                 chorusSegments = emptyList(),
                 errorMessage = null
             )
         }
-        loadAndPlay(target, startPositionMs = 0L)
+        loadAndPlay(target, startPositionMs = startPositionMs, autoPlay = autoPlay)
     }
 
     fun playTrack(track: Track) {
+        if (onExternalPlayIntercept?.invoke(track) == true) return
         val currentQueue = _playerState.value.queue
         val existingIdx = currentQueue.indexOfFirst { it.id == track.id }
         if (existingIdx >= 0) {
-            playTracks(currentQueue, existingIdx)
+            playTracksDirect(currentQueue, existingIdx)
         } else {
             val newQueue = listOf(track) + currentQueue
-            playTracks(newQueue, 0)
+            playTracksDirect(newQueue, 0)
         }
     }
 
@@ -351,7 +369,12 @@ class PlayerController @Inject constructor(
     }
 
     @OptIn(UnstableApi::class)
-    private fun loadAndPlay(track: Track, startPositionMs: Long, forceNetwork: Boolean = false) {
+    private fun loadAndPlay(
+        track: Track,
+        startPositionMs: Long,
+        forceNetwork: Boolean = false,
+        autoPlay: Boolean = true
+    ) {
         loadTrackJob?.cancel()
         _lyrics.value = null
         _playerState.update { it.copy(isBuffering = true, errorMessage = null) }
@@ -409,7 +432,11 @@ class PlayerController @Inject constructor(
                 ensureServiceStarted()
                 exoPlayer.setMediaItem(mediaItem, startPositionMs)
                 exoPlayer.prepare()
-                exoPlayer.play()
+                if (autoPlay) {
+                    exoPlayer.play()
+                } else {
+                    exoPlayer.pause()
+                }
                 effectsController.attachToSession(exoPlayer.audioSessionId)
 
                 _playerState.update {
