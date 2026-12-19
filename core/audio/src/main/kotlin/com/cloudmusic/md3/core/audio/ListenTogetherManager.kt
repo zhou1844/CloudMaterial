@@ -1,26 +1,33 @@
 package com.cloudmusic.md3.core.audio
 
+import com.cloudmusic.md3.core.datastore.UserPreferencesRepository
 import com.cloudmusic.md3.core.logger.CloudLogger
 import com.cloudmusic.md3.core.model.ListenTogetherRoom
 import com.cloudmusic.md3.core.model.Track
 import com.cloudmusic.md3.core.ncm.NcmClient
+import com.cloudmusic.md3.core.ncm.api.TogetherStatusResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** 全局单例「一起听」同步管理器（跨播放页与歌单页共享房间状态与共同歌单） */
+/** 全局单例「一起听」双向同步管理器（跨播放页与歌单页共享房间与共同歌单） */
 @Singleton
 class ListenTogetherManager @Inject constructor(
     private val ncmClient: NcmClient,
+    private val prefsRepo: UserPreferencesRepository,
     private val playerController: PlayerController
 ) {
     private val log = CloudLogger.tagged("core:audio:together")
@@ -35,135 +42,181 @@ class ListenTogetherManager @Inject constructor(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    /** 房间被对方结束时的事件通知 */
+    private val _roomClosedEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val roomClosedEvents: SharedFlow<String> = _roomClosedEvents.asSharedFlow()
+
     private var syncJob: Job? = null
     private var clientSeq: Long = 1L
+    private var playlistVersion: Long = 1L
     private var lastLocalActionMs: Long = 0L
+    private var lastLocalPlaylistEditMs: Long = 0L
     private var lastSyncedQueueIds: List<Long> = emptyList()
+    private var lastAppliedRemoteSeq: Long = -1L
 
     init {
         if (ncmClient.isLoggedIn) {
             scope.launch(Dispatchers.IO) {
-                runCatching { ncmClient.listenTogether.fetchStatus() }
-                    .getOrNull()
-                    ?.let { existing ->
-                        _room.value = existing
-                        startSyncLoop(existing.roomId)
+                when (val res = ncmClient.listenTogether.fetchStatusResult()) {
+                    is TogetherStatusResult.InRoom -> {
+                        _room.value = res.room
+                        startSyncLoop(res.room.roomId)
                     }
+                    else -> Unit
+                }
             }
         }
     }
 
-    /** 创建官方一起听房间 */
+    /** 创建官方一起听房间（初始共同歌单仅放入当前播放歌曲，简洁清爽） */
     suspend fun createRoom(inviterId: Long): Result<ListenTogetherRoom> {
         val track = playerController.playerState.value.currentTrack
             ?: return Result.failure(IllegalStateException("请先播放一首歌曲再开启一起听"))
         _isBusy.value = true
         return runCatching {
             val created = ncmClient.listenTogether.createRoom(track.id, inviterId)
-            val initialQueue = playerController.playerState.value.queue.ifEmpty { listOf(track) }
+            playlistVersion = 1L
+            clientSeq = 1L
+            lastAppliedRemoteSeq = -1L
+            val initialQueue = listOf(track)
             _sharedQueue.value = initialQueue
-            lastSyncedQueueIds = initialQueue.map { it.id }
+            lastSyncedQueueIds = listOf(track.id)
+
             runCatching {
-                ncmClient.listenTogether.syncPlaylist(created.roomId, lastSyncedQueueIds, track.id, clientSeq++)
+                ncmClient.listenTogether.syncPlaylist(
+                    roomId = created.roomId,
+                    userId = inviterId,
+                    trackIds = lastSyncedQueueIds,
+                    currentTrackId = track.id,
+                    version = playlistVersion++
+                )
             }
-            val hydrated = runCatching { ncmClient.listenTogether.fetchStatus() }.getOrNull()
-                ?: runCatching { ncmClient.listenTogether.fetchRoomInfo(created.roomId) }.getOrNull()
-                ?: created
+            val hydrated = when (val st = ncmClient.listenTogether.fetchStatusResult()) {
+                is TogetherStatusResult.InRoom -> st.room
+                else -> created
+            }
             _room.value = hydrated
             startSyncLoop(hydrated.roomId)
             hydrated
         }.also { _isBusy.value = false }
     }
 
-    /** 解析带中文的邀请链接/短链/房间号，并正式接受加入房间 */
+    /** 解析含中文的分享文案/短链/房间号，并正式调用 accept 加入对方房间 */
     suspend fun joinRoomFromText(rawInput: String): Result<ListenTogetherRoom> {
         _isBusy.value = true
         return runCatching {
             val (roomId, inviterId) = ncmClient.listenTogether.resolveRoomFromShareText(rawInput)
                 ?: error("未识别到有效的一起听链接或房间号")
+
             val joinable = ncmClient.listenTogether.checkRoom(roomId)
             if (!joinable) error("该房间已结束或不可加入")
 
-            // 关键：必须调用 accept 正式加入房间，服务端才会将双方绑定到同一房间
+            // 正式调用 /api/listentogether/accept 加入房间
             ncmClient.listenTogether.acceptRoom(roomId, inviterId)
+            lastAppliedRemoteSeq = -1L
+            lastLocalActionMs = 0L
+            lastLocalPlaylistEditMs = 0L
+            lastSyncedQueueIds = emptyList()
 
-            val joined = runCatching { ncmClient.listenTogether.fetchStatus() }.getOrNull()
-                ?.takeIf { it.members.isNotEmpty() }
-                ?: runCatching { ncmClient.listenTogether.fetchRoomInfo(roomId) }.getOrNull()
-                ?: ListenTogetherRoom(roomId = roomId, inviterId = inviterId, status = "CONNECTED")
-
-            _room.value = joined
-            startSyncLoop(roomId)
-            // 立刻拉一次房间共享歌单和播放进度
-            syncRemoteSnapshot(roomId)
-            joined
+            val joinedRoom = when (val st = ncmClient.listenTogether.fetchStatusResult()) {
+                is TogetherStatusResult.InRoom -> st.room
+                else -> ListenTogetherRoom(roomId = roomId, inviterId = inviterId, status = "CONNECTED")
+            }
+            _room.value = joinedRoom
+            startSyncLoop(joinedRoom.roomId)
+            // 立刻拉一次对方共同歌单与播放进度
+            syncRemoteSnapshot(joinedRoom.roomId)
+            joinedRoom
         }.also { _isBusy.value = false }
     }
 
-    /** 结束/退出一起听房间 */
+    /** 主动结束/退出一起听房间 */
     fun endRoom() {
         val active = _room.value ?: return
-        syncJob?.cancel()
-        syncJob = null
-        _room.value = null
-        _sharedQueue.value = emptyList()
-        lastSyncedQueueIds = emptyList()
+        clearLocalRoomState()
         scope.launch(Dispatchers.IO) {
             runCatching { ncmClient.listenTogether.endRoom(active.roomId) }
         }
     }
 
-    /** 从外部歌曲列表添加一首歌到一起听共同歌单 */
+    /** 从外部歌曲列表点歌加入一起听共同歌单（立即同步给对方） */
     fun addTrackToSharedQueue(track: Track): Boolean {
         val active = _room.value ?: return false
         val current = _sharedQueue.value
         val next = if (current.any { it.id == track.id }) current else current + track
         _sharedQueue.value = next
-        lastSyncedQueueIds = next.map { it.id }
-        lastLocalActionMs = System.currentTimeMillis()
+        val nextIds = next.map { it.id }
+        lastSyncedQueueIds = nextIds
+        lastLocalPlaylistEditMs = System.currentTimeMillis()
+
         scope.launch(Dispatchers.IO) {
+            val uid = prefsRepo.preferences.first().lastLoggedInUserId ?: 0L
             val activeId = playerController.playerState.value.currentTrack?.id ?: track.id
             runCatching {
-                ncmClient.listenTogether.syncPlaylist(active.roomId, lastSyncedQueueIds, activeId, clientSeq++)
+                ncmClient.listenTogether.syncPlaylist(
+                    roomId = active.roomId,
+                    userId = uid,
+                    trackIds = nextIds,
+                    currentTrackId = activeId,
+                    version = ++playlistVersion
+                )
             }
         }
         return true
     }
 
-    /** 从一起听共同歌单移除一首歌 */
+    /** 从一起听共同歌单移除一首歌（立即同步给对方） */
     fun removeTrackFromSharedQueue(trackId: Long) {
         val active = _room.value ?: return
         val next = _sharedQueue.value.filterNot { it.id == trackId }
         _sharedQueue.value = next
-        lastSyncedQueueIds = next.map { it.id }
-        lastLocalActionMs = System.currentTimeMillis()
+        val nextIds = next.map { it.id }
+        lastSyncedQueueIds = nextIds
+        lastLocalPlaylistEditMs = System.currentTimeMillis()
+
         scope.launch(Dispatchers.IO) {
+            val uid = prefsRepo.preferences.first().lastLoggedInUserId ?: 0L
             val activeId = playerController.playerState.value.currentTrack?.id ?: next.firstOrNull()?.id ?: 0L
             runCatching {
-                ncmClient.listenTogether.syncPlaylist(active.roomId, lastSyncedQueueIds, activeId, clientSeq++)
+                ncmClient.listenTogether.syncPlaylist(
+                    roomId = active.roomId,
+                    userId = uid,
+                    trackIds = nextIds,
+                    currentTrackId = activeId,
+                    version = ++playlistVersion
+                )
             }
         }
     }
 
     /** 在一起听共同歌单内切换播放曲目并同步给对方 */
     fun playSharedTrack(track: Track) {
+        val formerId = playerController.playerState.value.currentTrack?.id ?: track.id
         val queue = _sharedQueue.value.ifEmpty { listOf(track) }
         val idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         lastLocalActionMs = System.currentTimeMillis()
         playerController.playTracks(queue, idx)
-        reportLocalCommand("GOTO", overrideTrackId = track.id, overrideProgressMs = 0L, overridePlaying = true)
+        reportLocalCommand(
+            commandType = "GOTO",
+            formerSongId = formerId,
+            overrideTrackId = track.id,
+            overrideProgressMs = 0L,
+            overridePlaying = true
+        )
     }
 
     /** 上报本地播控操作（PLAY / PAUSE / SEEK / GOTO）给房间对方 */
     fun reportLocalCommand(
         commandType: String,
+        formerSongId: Long? = null,
         overrideTrackId: Long? = null,
         overrideProgressMs: Long? = null,
         overridePlaying: Boolean? = null
     ) {
         val active = _room.value ?: return
         val st = playerController.playerState.value
-        val trackId = overrideTrackId ?: st.currentTrack?.id ?: return
+        val targetId = overrideTrackId ?: st.currentTrack?.id ?: return
+        val fromId = formerSongId ?: st.currentTrack?.id ?: targetId
         val progressMs = overrideProgressMs ?: st.positionMs
         val isPlaying = overridePlaying ?: st.isPlaying
         lastLocalActionMs = System.currentTimeMillis()
@@ -173,13 +226,23 @@ class ListenTogetherManager @Inject constructor(
                 ncmClient.listenTogether.reportPlayCommand(
                     roomId = active.roomId,
                     commandType = commandType,
-                    trackId = trackId,
+                    formerSongId = fromId,
+                    targetSongId = targetId,
                     progressMs = progressMs,
                     isPlaying = isPlaying,
-                    clientSeq = clientSeq++
+                    clientSeq = ++clientSeq
                 )
             }
         }
+    }
+
+    private fun clearLocalRoomState() {
+        syncJob?.cancel()
+        syncJob = null
+        _room.value = null
+        _sharedQueue.value = emptyList()
+        lastSyncedQueueIds = emptyList()
+        lastAppliedRemoteSeq = -1L
     }
 
     private fun startSyncLoop(roomId: String) {
@@ -187,7 +250,7 @@ class ListenTogetherManager @Inject constructor(
         syncJob = scope.launch(Dispatchers.IO) {
             while (isActive && _room.value?.roomId == roomId) {
                 runCatching { syncRemoteSnapshot(roomId) }
-                delay(2_500L)
+                delay(2_000L)
             }
         }
     }
@@ -205,37 +268,67 @@ class ListenTogetherManager @Inject constructor(
             }
         }
 
-        // 1. 同步房间成员（优先 status/get，成员不足 2 人时用 room/info/get 补全）
-        val statusRoom = runCatching { ncmClient.listenTogether.fetchStatus() }.getOrNull()
-        val infoRoom = if (statusRoom == null || statusRoom.members.size < 2) {
-            runCatching { ncmClient.listenTogether.fetchRoomInfo(roomId) }.getOrNull()
-        } else null
-        val bestRoom = when {
-            statusRoom != null && statusRoom.members.size >= (infoRoom?.members?.size ?: 0) -> statusRoom
-            infoRoom != null -> infoRoom
-            else -> _room.value
-        }
-        if (bestRoom != null && bestRoom.roomId == roomId) {
-            _room.value = bestRoom
+        // 1. 实时校验房间状态：若对方已结束房间或退出，立刻同步更新或自动结束！
+        when (val statusRes = ncmClient.listenTogether.fetchStatusResult()) {
+            is TogetherStatusResult.ClosedOrLeft -> {
+                log.i("ListenTogether room=$roomId closed or partner left")
+                clearLocalRoomState()
+                _roomClosedEvents.tryEmit("一起听已结束")
+                return
+            }
+            is TogetherStatusResult.InRoom -> {
+                val prevCount = _room.value?.members?.size ?: 0
+                _room.value = statusRes.room
+                if (prevCount >= 2 && statusRes.room.members.size < 2) {
+                    _roomClosedEvents.tryEmit("对方已离开一起听房间")
+                }
+            }
+            is TogetherStatusResult.NetworkError -> {
+                // 短暂网络波动不误判退出，等待下次轮询
+            }
         }
 
-        // 2. 同步双方共同歌单
-        val remoteIds = runCatching { ncmClient.listenTogether.fetchSyncPlaylistIds(roomId) }.getOrDefault(emptyList())
-        if (remoteIds.isNotEmpty() && remoteIds != lastSyncedQueueIds) {
-            val tracks = runCatching { ncmClient.song.fetchTrackDetailsBatched(remoteIds) }.getOrDefault(emptyList())
+        // 2. 拉取房间共享歌单与对方实时播控状态
+        val snapshot = runCatching { ncmClient.listenTogether.fetchSyncSnapshot(roomId) }.getOrNull() ?: return
+        if (snapshot.playlistVersion > playlistVersion) {
+            playlistVersion = snapshot.playlistVersion
+        }
+        if (snapshot.members.size > (_room.value?.members?.size ?: 0)) {
+            _room.value = _room.value?.copy(members = snapshot.members)
+        }
+
+        // 同步共同歌单（避开刚做完本地增删的 3 秒窗口防止被旧列表覆盖）
+        val now = System.currentTimeMillis()
+        if (now - lastLocalPlaylistEditMs >= 3_000L &&
+            snapshot.displayListIds.isNotEmpty() &&
+            snapshot.displayListIds != lastSyncedQueueIds
+        ) {
+            val tracks = runCatching {
+                ncmClient.song.fetchTrackDetailsBatched(snapshot.displayListIds)
+            }.getOrDefault(emptyList())
             if (tracks.isNotEmpty()) {
-                lastSyncedQueueIds = remoteIds
+                lastSyncedQueueIds = snapshot.displayListIds
                 _sharedQueue.value = tracks
             }
         }
 
-        // 3. 若距离上次本地操作超过 2.8 秒，则将对方播控状态同步到本地
-        if (System.currentTimeMillis() - lastLocalActionMs < 2_800L) return
-        val playInfo = runCatching { ncmClient.listenTogether.fetchPlayInfo(roomId) }.getOrNull() ?: return
-        if (playInfo.songId <= 0L) return
+        // 3. 同步对方的切歌 / 暂停 / 播放 / 进度（避开刚做完本地播控的 2.5 秒窗口）
+        if (now - lastLocalActionMs < 2_500L) return
+        val playInfo = snapshot.playInfo ?: return
+        if (playInfo.clientSeq > 0L && playInfo.clientSeq == lastAppliedRemoteSeq) {
+            // 同一指令序号下仅校准较大进度偏移
+            val cur = playerController.playerState.value
+            if (playInfo.songId == cur.currentTrack?.id && kotlin.math.abs(playInfo.progressMs - cur.positionMs) > 4_000L) {
+                scope.launch { playerController.seekTo(playInfo.progressMs) }
+            }
+            return
+        }
+        if (playInfo.clientSeq > 0L) {
+            lastAppliedRemoteSeq = playInfo.clientSeq
+        }
 
         val currentState = playerController.playerState.value
-        if (playInfo.songId != currentState.currentTrack?.id) {
+        if (playInfo.songId > 0L && playInfo.songId != currentState.currentTrack?.id) {
             val queue = _sharedQueue.value
             val inQueueIdx = queue.indexOfFirst { it.id == playInfo.songId }
             if (inQueueIdx >= 0) {

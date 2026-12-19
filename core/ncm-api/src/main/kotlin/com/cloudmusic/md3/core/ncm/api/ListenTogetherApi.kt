@@ -8,13 +8,30 @@ import com.cloudmusic.md3.core.ncm.NcmException
 import com.cloudmusic.md3.core.ncm.client.NcmHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 
-/** 网易云官方「一起听」协议接口（与官方 App 房间互通） */
+/** 房间状态查询结果（区分：仍在房间 / 已结束 / 网络错误） */
+sealed class TogetherStatusResult {
+    data class InRoom(val room: ListenTogetherRoom) : TogetherStatusResult()
+    data object ClosedOrLeft : TogetherStatusResult()
+    data object NetworkError : TogetherStatusResult()
+}
+
+/** 房间共享歌单与实时播控快照 */
+data class TogetherSyncSnapshot(
+    val displayListIds: List<Long> = emptyList(),
+    val playlistVersion: Long = 0L,
+    val playInfo: ListenTogetherPlayInfo? = null,
+    val members: List<ListenTogetherMember> = emptyList()
+)
+
+/** 网易云官方「一起听」协议接口（全量使用真实 /api/listentogether 端点） */
 class ListenTogetherApi(private val client: NcmHttpClient) {
     private val log = CloudLogger.tagged("ncm-api:together")
 
@@ -23,10 +40,8 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
         val text = rawInput.trim()
         if (text.isEmpty()) return@withContext null
 
-        // 1. 先尝试从文本中提取 http/https 链接（自动截断中文与空白）
         val urlMatch = Regex("""https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+""").find(text)?.value
         val candidateText = if (urlMatch != null && !urlMatch.contains("roomId=")) {
-            // 可能是 163cn.tv 等短链，跟随重定向拿到真实分享链接
             runCatching {
                 val req = Request.Builder().url(urlMatch).get().build()
                 client.httpClient.newCall(req).execute().use { resp ->
@@ -42,13 +57,14 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
             ?: return@withContext null
 
         val inviterId = Regex("""inviterId=(\d+)""").find(candidateText)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        log.i("Resolved share text -> roomId=$roomId inviterId=$inviterId")
         roomId to inviterId
     }
 
     /** 创建官方一起听房间 */
     suspend fun createRoom(trackId: Long, inviterId: Long): ListenTogetherRoom {
         val root = client.postEapi(
-            apiPath = "/api/listen/together/room/create",
+            apiPath = "/api/listentogether/room/create",
             params = mapOf(
                 "refer" to JsonPrimitive("songplay_more"),
                 "songId" to JsonPrimitive(trackId)
@@ -71,121 +87,149 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
     /** 校验房间是否可加入 */
     suspend fun checkRoom(roomId: String): Boolean {
         val root = client.postEapi(
-            apiPath = "/api/listen/together/room/check",
+            apiPath = "/api/listentogether/room/check",
             params = mapOf("roomId" to JsonPrimitive(roomId)),
             checkBusinessCode = false
         )
-        val data = root.obj("data")
-        return (root.int("code") == 200) && (data?.bool("joinable") != false)
+        val code = root.int("code") ?: -1
+        val joinable = root.obj("data")?.bool("joinable") ?: true
+        log.d("checkRoom roomId=$roomId code=$code joinable=$joinable")
+        return code == 200 && joinable
     }
 
     /** 正式接受邀请并加入好友的一起听房间 */
-    suspend fun acceptRoom(roomId: String, inviterId: Long = 0L) {
-        val params = buildMap<String, kotlinx.serialization.json.JsonElement> {
+    suspend fun acceptRoom(roomId: String, inviterId: Long = 0L): Boolean {
+        val params = buildMap<String, JsonElement> {
             put("roomId", JsonPrimitive(roomId))
             put("refer", JsonPrimitive("songplay_more"))
             if (inviterId > 0L) put("inviterId", JsonPrimitive(inviterId))
         }
-        client.postEapi(
-            apiPath = "/api/listen/together/accept",
+        val root = client.postEapi(
+            apiPath = "/api/listentogether/accept",
             params = params,
             checkBusinessCode = false
         )
-        log.i("Accepted ListenTogether room=$roomId inviter=$inviterId")
+        val code = root.int("code") ?: -1
+        val msg = root.str("message") ?: root.str("msg") ?: ""
+        log.i("acceptRoom roomId=$roomId inviter=$inviterId code=$code msg=$msg")
+        if (code != 200) {
+            throw NcmException.BusinessError(code, msg.ifBlank { "加入一起听房间失败 (code=$code)" })
+        }
+        return true
     }
 
-    /** 获取当前账号的一起听房间状态与双人成员信息 */
-    suspend fun fetchStatus(): ListenTogetherRoom? {
-        val root = client.postEapi(
-            apiPath = "/api/listen/together/status/get",
-            checkBusinessCode = false
-        )
-        val data = root.obj("data") ?: return null
-        val inRoom = data.bool("inRoom") ?: false
-        val roomInfo = data.obj("roomInfo") ?: return null
-        val roomId = roomInfo.str("roomId")?.takeIf { it.isNotBlank() } ?: return null
-        if (!inRoom && roomInfo.str("status") == "CLOSED") return null
-        return ListenTogetherRoom(
-            roomId = roomId,
-            inviterId = roomInfo.long("creatorId") ?: 0L,
-            songId = roomInfo.long("songId") ?: 0L,
-            status = roomInfo.str("status") ?: "CONNECTED",
-            members = parseMembers(roomInfo),
-            matchedDurationSec = roomInfo.long("matchedDuration") ?: 0L
-        )
-    }
-
-    /** 按房间号拉取房间详情与完整成员列表（兜底补齐对方头像） */
-    suspend fun fetchRoomInfo(roomId: String): ListenTogetherRoom? {
-        val root = client.postEapi(
-            apiPath = "/api/listen/together/room/info/get",
-            params = mapOf("roomId" to JsonPrimitive(roomId)),
-            checkBusinessCode = false
-        )
-        val data = root.obj("data") ?: return null
-        val roomInfo = data.obj("roomInfo") ?: data
-        val id = roomInfo.str("roomId")?.takeIf { it.isNotBlank() } ?: roomId
-        val members = parseMembers(roomInfo).ifEmpty { parseMembers(data) }
-        return ListenTogetherRoom(
-            roomId = id,
-            inviterId = roomInfo.long("creatorId") ?: 0L,
-            songId = roomInfo.long("songId") ?: 0L,
-            status = roomInfo.str("status") ?: if (members.size >= 2) "CONNECTED" else "WAIT",
-            members = members,
-            matchedDurationSec = roomInfo.long("matchedDuration") ?: 0L
-        )
-    }
-
-    /** 拉取一起听房间共享待播歌单的歌曲 ID 列表 */
-    suspend fun fetchSyncPlaylistIds(roomId: String): List<Long> {
-        val root = client.postEapi(
-            apiPath = "/api/listen/together/sync/playlist/get",
-            params = mapOf("roomId" to JsonPrimitive(roomId)),
-            checkBusinessCode = false
-        )
-        val data = root.obj("data") ?: return emptyList()
-        val playlistObj = data.obj("playlist") ?: data
-        val displayList = playlistObj.arr("displayList")
-            ?: playlistObj.arr("randomList")
-            ?: data.arr("displayList")
-        if (displayList != null && displayList.isNotEmpty()) {
-            return displayList.mapNotNull { elem ->
-                runCatching { elem.jsonPrimitive.content.toLongOrNull() }.getOrNull()
+    /** 获取当前账号的一起听房间状态（精准区分对方退出 / 房间关闭 / 网络异常） */
+    suspend fun fetchStatusResult(): TogetherStatusResult {
+        return runCatching {
+            val root = client.postEapi(
+                apiPath = "/api/listentogether/status/get",
+                checkBusinessCode = false
+            )
+            val data = root.obj("data") ?: return TogetherStatusResult.ClosedOrLeft
+            val inRoom = data.bool("inRoom") ?: false
+            val roomInfo = data.obj("roomInfo")
+            val roomId = roomInfo?.str("roomId")?.takeIf { it.isNotBlank() }
+            val status = roomInfo?.str("status") ?: ""
+            if (!inRoom || roomId == null || status.equals("CLOSED", ignoreCase = true) || status.equals("END", ignoreCase = true)) {
+                return TogetherStatusResult.ClosedOrLeft
             }
+            val members = parseMembers(roomInfo)
+            TogetherStatusResult.InRoom(
+                ListenTogetherRoom(
+                    roomId = roomId,
+                    inviterId = roomInfo.long("creatorId") ?: 0L,
+                    songId = roomInfo.long("songId") ?: 0L,
+                    status = status.ifBlank { if (members.size >= 2) "CONNECTED" else "WAIT" },
+                    members = members,
+                    matchedDurationSec = roomInfo.long("matchedDuration") ?: 0L
+                )
+            )
+        }.getOrElse {
+            log.w("fetchStatusResult network error: ${it.message}")
+            TogetherStatusResult.NetworkError
         }
-        val strList = playlistObj.str("displayList") ?: playlistObj.str("randomList")
-        if (!strList.isNullOrBlank()) {
-            return strList.split(",").mapNotNull { it.trim().toLongOrNull() }
-        }
-        return emptyList()
     }
 
-    /** 拉取指定房间的实时播放进度与状态 */
-    suspend fun fetchPlayInfo(roomId: String): ListenTogetherPlayInfo? {
+    /** 拉取一起听房间共享歌单 + 实时播控状态（双端同步核心接口） */
+    suspend fun fetchSyncSnapshot(roomId: String): TogetherSyncSnapshot? {
         val root = client.postEapi(
-            apiPath = "/api/listen/together/play/info/get",
+            apiPath = "/api/listentogether/sync/playlist/get",
             params = mapOf("roomId" to JsonPrimitive(roomId)),
             checkBusinessCode = false
         )
         val data = root.obj("data") ?: return null
-        val info = data.obj("playInfo") ?: data
-        val songId = info.long("songId") ?: info.str("songId")?.toLongOrNull() ?: 0L
-        val statusStr = info.str("playStatus") ?: info.str("status") ?: ""
-        val isPlaying = statusStr.equals("PLAY", ignoreCase = true) ||
-            statusStr.equals("PLAYING", ignoreCase = true) ||
-            (info.bool("playing") == true)
-        val progress = info.long("progress") ?: info.long("currentProgress") ?: 0L
-        val seq = info.long("clientSeq") ?: 0L
-        return ListenTogetherPlayInfo(
-            roomId = roomId,
-            songId = songId,
-            isPlaying = isPlaying,
-            progressMs = progress,
-            clientSeq = seq
+        val playlistObj = data.obj("playlist") ?: data
+
+        val displayIds = extractSongIds(playlistObj.arr("displayList"))
+            .ifEmpty { extractSongIds(data.arr("displayList")) }
+            .ifEmpty { extractSongIds(playlistObj.arr("randomList")) }
+            .ifEmpty { extractSongIdsFromString(playlistObj.str("displayList") ?: playlistObj.str("randomList")) }
+            .ifEmpty { extractSongIdsFromObjects(data.arr("playlist")) }
+
+        val version = playlistObj.obj("version")?.long("version")
+            ?: playlistObj.long("version")
+            ?: data.long("version")
+            ?: 0L
+
+        // 解析当前播放曲目、播放/暂停态、进度（兼容网易云多种嵌套字段）
+        val playStatusObj = data.obj("playStatus") ?: data.obj("playInfo") ?: playlistObj.obj("playStatus")
+        val playCmdObj = data.obj("playCommand") ?: data.obj("lastCommand")
+        val currentTrackObj = data.obj("currentTrack") ?: playlistObj.obj("currentTrack")
+
+        val songId = playCmdObj?.long("targetSongId")
+            ?: playCmdObj?.str("targetSongId")?.toLongOrNull()
+            ?: playStatusObj?.long("songId")
+            ?: playStatusObj?.str("songId")?.toLongOrNull()
+            ?: currentTrackObj?.long("trackId")
+            ?: currentTrackObj?.str("trackId")?.toLongOrNull()
+            ?: currentTrackObj?.long("id")
+            ?: playlistObj.long("anchorSongId")
+            ?: playlistObj.str("anchorSongId")?.toLongOrNull()
+            ?: data.long("songId")
+            ?: 0L
+
+        val statusText = playCmdObj?.str("playStatus")
+            ?: playStatusObj?.str("status")
+            ?: playStatusObj?.str("playStatus")
+            ?: data.str("playStatus")
+            ?: ""
+        val isPlaying = when {
+            statusText.equals("PLAY", ignoreCase = true) || statusText.equals("PLAYING", ignoreCase = true) -> true
+            statusText.equals("PAUSE", ignoreCase = true) || statusText.equals("PAUSED", ignoreCase = true) -> false
+            else -> playStatusObj?.bool("playing") ?: false
+        }
+
+        val progressMs = playCmdObj?.long("progress")
+            ?: playStatusObj?.long("progress")
+            ?: playStatusObj?.long("currentProgress")
+            ?: data.long("progress")
+            ?: 0L
+
+        val seq = playCmdObj?.long("clientSeq")
+            ?: playStatusObj?.long("clientSeq")
+            ?: data.long("clientSeq")
+            ?: 0L
+
+        val playInfo = if (songId > 0L || statusText.isNotBlank()) {
+            ListenTogetherPlayInfo(
+                roomId = roomId,
+                songId = songId,
+                isPlaying = isPlaying,
+                progressMs = progressMs,
+                clientSeq = seq
+            )
+        } else null
+
+        val members = parseMembers(data).ifEmpty { parseMembers(playlistObj) }
+        return TogetherSyncSnapshot(
+            displayListIds = displayIds,
+            playlistVersion = version,
+            playInfo = playInfo,
+            members = members
         )
     }
 
-    /** 上报心跳保活与当前进度 */
+    /** 上报心跳保活（官方路径拼写为 heatbeat） */
     suspend fun sendHeartbeat(
         roomId: String,
         songId: Long,
@@ -193,7 +237,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
         progressMs: Long
     ) {
         client.postEapi(
-            apiPath = "/api/listen/together/heartbeat",
+            apiPath = "/api/listentogether/heatbeat",
             params = mapOf(
                 "roomId" to JsonPrimitive(roomId),
                 "songId" to JsonPrimitive(songId),
@@ -204,11 +248,12 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
         )
     }
 
-    /** 上报播放/暂停/切歌/拖拽进度指令给房间内对方 */
+    /** 上报播放/暂停/切歌/拖拽进度指令给房间对方 */
     suspend fun reportPlayCommand(
         roomId: String,
         commandType: String,
-        trackId: Long,
+        formerSongId: Long,
+        targetSongId: Long,
         progressMs: Long,
         isPlaying: Boolean,
         clientSeq: Long
@@ -217,54 +262,79 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
             put("commandType", JsonPrimitive(commandType))
             put("progress", JsonPrimitive(progressMs))
             put("playStatus", JsonPrimitive(if (isPlaying) "PLAY" else "PAUSE"))
-            put("formerSongId", JsonPrimitive(trackId.toString()))
-            put("targetSongId", JsonPrimitive(trackId.toString()))
+            put("formerSongId", JsonPrimitive(formerSongId.toString()))
+            put("targetSongId", JsonPrimitive(targetSongId.toString()))
             put("clientSeq", JsonPrimitive(clientSeq))
         }
-        client.postEapi(
-            apiPath = "/api/listen/together/play/command/report",
+        val root = client.postEapi(
+            apiPath = "/api/listentogether/play/command/report",
             params = mapOf(
                 "roomId" to JsonPrimitive(roomId),
                 "commandInfo" to JsonPrimitive(cmdInfo.toString())
             ),
             checkBusinessCode = false
         )
+        log.d("reportPlayCommand type=$commandType song=$targetSongId play=$isPlaying code=${root.int("code")}")
     }
 
-    /** 同步当前共享播放队列到一起听房间 */
-    suspend fun syncPlaylist(roomId: String, trackIds: List<Long>, currentTrackId: Long, clientSeq: Long) {
+    /** 同步当前共享播放队列到一起听房间（携带真实 userId 与递增 version） */
+    suspend fun syncPlaylist(
+        roomId: String,
+        userId: Long,
+        trackIds: List<Long>,
+        currentTrackId: Long,
+        version: Long
+    ) {
         if (trackIds.isEmpty()) return
         val idsStr = trackIds.distinct().take(100).joinToString(",")
         val cmdInfo = buildJsonObject {
             put("commandType", JsonPrimitive("REPLACE"))
-            put("version", JsonPrimitive(buildJsonObject {
-                put("userId", JsonPrimitive(0))
-                put("version", JsonPrimitive(clientSeq))
-            }.toString()))
+            put(
+                "version",
+                JsonPrimitive(
+                    buildJsonObject {
+                        put("userId", JsonPrimitive(userId))
+                        put("version", JsonPrimitive(version))
+                    }.toString()
+                )
+            )
             put("anchorSongId", JsonPrimitive(currentTrackId.toString()))
             put("anchorPosition", JsonPrimitive(-1))
             put("randomList", JsonPrimitive(idsStr))
             put("displayList", JsonPrimitive(idsStr))
         }
-        client.postEapi(
-            apiPath = "/api/listen/together/sync/list/command/report",
+        val root = client.postEapi(
+            apiPath = "/api/listentogether/sync/list/command/report",
             params = mapOf(
                 "roomId" to JsonPrimitive(roomId),
                 "playlistParam" to JsonPrimitive(cmdInfo.toString())
             ),
             checkBusinessCode = false
         )
+        log.d("syncPlaylist room=$roomId count=${trackIds.size} ver=$version code=${root.int("code")}")
     }
 
     /** 结束/退出一起听房间 */
     suspend fun endRoom(roomId: String) {
         client.postEapi(
-            apiPath = "/api/listen/together/end/v2",
+            apiPath = "/api/listentogether/end/v2",
             params = mapOf("roomId" to JsonPrimitive(roomId)),
             checkBusinessCode = false
         )
         log.i("Ended ListenTogether room=$roomId")
     }
+
+    private fun extractSongIds(arr: JsonArray?): List<Long> =
+        arr?.mapNotNull { runCatching { it.jsonPrimitive.content.toLongOrNull() }.getOrNull() }.orEmpty()
+
+    private fun extractSongIdsFromString(raw: String?): List<Long> =
+        raw?.split(",")?.mapNotNull { it.trim().toLongOrNull() }.orEmpty()
+
+    private fun extractSongIdsFromObjects(arr: JsonArray?): List<Long> =
+        arr?.mapNotNull { elem ->
+            val o = elem as? JsonObject ?: return@mapNotNull null
+            o.long("trackId") ?: o.str("trackId")?.toLongOrNull() ?: o.long("id")
+        }.orEmpty()
 
     private fun parseMembers(roomObj: JsonObject): List<ListenTogetherMember> {
         val list = ArrayList<ListenTogetherMember>()
@@ -277,12 +347,11 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
                     ListenTogetherMember(
                         userId = uid,
                         nickname = u.str("nickname") ?: "听友",
-                        avatarUrl = normalizeHttps(u.str("avatarUrl")).orEmpty()
+                        avatarUrl = normalizeHttps(u.str("avatarUrl") ?: u.str("avatar")).orEmpty()
                     )
                 )
             }
         }
-        // 兼容部分接口返回单独的 creator / matchUser 字段
         listOfNotNull(roomObj.obj("creator"), roomObj.obj("matchUser"), roomObj.obj("inviter")).forEach { u ->
             val uid = u.long("userId") ?: u.long("id") ?: return@forEach
             if (list.none { it.userId == uid }) {
@@ -290,7 +359,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
                     ListenTogetherMember(
                         userId = uid,
                         nickname = u.str("nickname") ?: "听友",
-                        avatarUrl = normalizeHttps(u.str("avatarUrl")).orEmpty()
+                        avatarUrl = normalizeHttps(u.str("avatarUrl") ?: u.str("avatar")).orEmpty()
                     )
                 )
             }

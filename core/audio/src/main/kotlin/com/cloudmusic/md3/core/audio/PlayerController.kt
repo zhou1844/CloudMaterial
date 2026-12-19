@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -96,6 +99,20 @@ class PlayerController @Inject constructor(
             }
             _audioEffectConfig.value = initial.audioEffectConfig
             effectsController.applyConfig(initial.audioEffectConfig)
+        }
+        // 实时监听「允许与其他应用同时播放」开关，热更新 ExoPlayer 音频焦点策略
+        scope.launch {
+            prefsRepo.preferences
+                .map { it.allowMixWithOtherApps }
+                .distinctUntilChanged()
+                .collect { allowMix ->
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build()
+                    exoPlayer.setAudioAttributes(attrs, !allowMix)
+                    log.i("Audio focus policy updated: allowMixWithOtherApps=$allowMix")
+                }
         }
     }
 

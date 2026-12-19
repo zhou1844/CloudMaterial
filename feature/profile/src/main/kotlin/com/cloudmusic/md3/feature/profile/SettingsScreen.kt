@@ -104,6 +104,7 @@ class SettingsViewModel @Inject constructor(
     fun setPreferredQuality(q: AudioQuality) = viewModelScope.launch { prefsRepo.setPreferredQuality(q) }
     fun setDownloadQuality(q: AudioQuality) = viewModelScope.launch { prefsRepo.setDownloadQuality(q) }
     fun setAutoDownloadLyrics(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoDownloadLyrics(enabled) }
+    fun setAllowMixWithOtherApps(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAllowMixWithOtherApps(enabled) }
 
     fun saveDownloadFolder(treeUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -446,6 +447,22 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("允许与其他应用同时播放", style = MaterialTheme.typography.titleSmall)
+                            Text("不抢占系统音频焦点，刷视频或玩游戏时音乐不会自动暂停", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = prefs.allowMixWithOtherApps,
+                            onCheckedChange = viewModel::setAllowMixWithOtherApps
+                        )
+                    }
+
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),

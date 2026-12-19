@@ -128,6 +128,14 @@ class PlayerViewModel @Inject constructor(
     val togetherSharedQueue: StateFlow<List<Track>> = listenTogetherManager.sharedQueue
     val isTogetherBusy: StateFlow<Boolean> = listenTogetherManager.isBusy
 
+    init {
+        viewModelScope.launch {
+            listenTogetherManager.roomClosedEvents.collect { msg ->
+                DynamicIslandNotifier.post(msg, type = DynamicPillType.SUCCESS, durationMs = 2600L)
+            }
+        }
+    }
+
     /** 创建网易云官方一起听房间 */
     fun createListenTogetherRoom() {
         val user = currentProfile.value

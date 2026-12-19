@@ -429,3 +429,11 @@
 - **支持粘贴含中文的分享文案与短链**：`resolveRoomFromShareText()` 自动剥离中文文本、提取 URL（兼容 163cn.tv 短链自动重定向）并解析 `roomId` / `inviterId`。
 - **全局单例 `ListenTogetherManager`**：跨页面共享一起听房间与共同歌单，支持 2.5s 心跳与双向同步（切歌、暂停、进度、共享歌单 `/api/listen/together/sync/playlist/get` 与 `sync/list/command/report`）。
 - **播放页「双人头像 + 耳机连线」头图 & 共同歌单**：播放页顶部展示双人头像通过耳机弧线相连的视觉头图；队列面板自动切换为「当前正在一起听」共同歌单，每首歌自带独立的❤️喜欢、➕收藏进其他歌单与✕移出按钮；外部歌单/云盘 `⋮` 菜单新增「添加到一起听歌单」。
+
+### 10. 修复一起听真实官方路径与双向同步 + 新增「允许与其他应用同时播放」（CloudMaterial v0.1）
+- **根治一起听全链路协议路径**：将全部一起听端点由错误的 `/api/listen/together/*` 统一修正为网易云官方真实路径 `/api/listentogether/accept`、`sync/playlist/get`、`sync/list/command/report`、`play/command/report`、`heatbeat`、`status/get`、`room/create`、`room/check`、`end/v2`。
+- **修复加入他人房间、共同歌单同步、对方播控同步与退房检测**：
+  - `syncPlaylist` 携带真实 `userId` 与递增 `version`；建房初始共同歌单仅包含当前播放歌曲；
+  - `fetchSyncSnapshot()` 完整解析对方共同歌单 `displayList`、最新 `version`、当前曲目、播放/暂停与进度，每 2 秒双向实时同步；
+  - `fetchStatusResult()` 精准区分房间关闭/对方离开与网络抖动，对方退出后立刻刷新成员头像或自动退出并顶部灵动岛提示。
+- **新增「允许与其他应用同时播放」设置**：设置 → 音质与下载新增开关，实时热切换 `ExoPlayer.setAudioAttributes(..., handleAudioFocus = !allowMix)`，开启后刷视频/玩游戏时不自动暂停音乐。
