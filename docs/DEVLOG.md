@@ -439,3 +439,13 @@
   - `fetchSyncSnapshot()` 完整解析对方共同歌单 `displayList`、最新 `version`、当前曲目、播放/暂停与进度，每 2 秒双向实时同步；
   - `fetchStatusResult()` 精准区分房间关闭/对方离开与网络抖动，对方退出后立刻刷新成员头像或自动退出并顶部灵动岛提示。
 - **新增「允许与其他应用同时播放」设置**：设置 → 音质与下载新增开关，实时热切换 `ExoPlayer.setAudioAttributes(..., handleAudioFocus = !allowMix)`，开启后刷视频/玩游戏时不自动暂停音乐。
+
+### 11. 修复一起听专属歌单解析（`displayList.result`）与双端播控实时同步（CloudMaterial v0.1）
+- **修复一起听专属歌单拉取为空且误混入本地 342 首喜欢歌曲**：
+  - `ListenTogetherApi.fetchSyncSnapshot()` 修正解析网易云真实嵌套结构 `data.playlist.displayList.result` 与 `randomList.result`；
+  - `FullPlayerScreen` 移除 `togetherSharedQueue.ifEmpty { playerState.queue }` 兜底，一起听队列面板严格只显示双方专属共同歌单，绝不混入本地歌单或「喜欢的音乐」；
+  - 一起听模式下点击上一曲 / 下一曲严格在共同歌单内切换（`skipSharedNext` / `skipSharedPrevious`）。
+- **修复双方歌曲、暂停态与进度不同步**：
+  - `ListenTogetherApi.sendHeartbeat()` 解析并回传服务端返回的心跳实时播控状态，与 `sync/playlist/get`、`status/get` 三路互补；
+  - `PlayerController` 新增显式 `setPlaying(Boolean)` 避免 `togglePlayPause()` 竞态反转，远端切歌后同步对齐暂停态与播放进度；
+  - 播放页点击暂停/播放与拖动进度条显式携带目标 `overridePlaying` 与 `overrideProgressMs` 上报服务端，避免上报旧状态。

@@ -164,43 +164,106 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
         val data = root.obj("data") ?: return null
         val playlistObj = data.obj("playlist") ?: data
 
-        val displayIds = extractSongIds(playlistObj.arr("displayList"))
+        // 网易云真实返回结构为 data.playlist.displayList.result（对象内嵌数组），同时兼容直出数组/字符串
+        val displayIds = extractSongIds(playlistObj.obj("displayList")?.arr("result"))
+            .ifEmpty { extractSongIds(data.obj("displayList")?.arr("result")) }
+            .ifEmpty { extractSongIds(playlistObj.obj("randomList")?.arr("result")) }
+            .ifEmpty { extractSongIds(playlistObj.arr("displayList")) }
             .ifEmpty { extractSongIds(data.arr("displayList")) }
             .ifEmpty { extractSongIds(playlistObj.arr("randomList")) }
             .ifEmpty { extractSongIdsFromString(playlistObj.str("displayList") ?: playlistObj.str("randomList")) }
             .ifEmpty { extractSongIdsFromObjects(data.arr("playlist")) }
 
-        val version = playlistObj.obj("version")?.long("version")
+        val versionArr = playlistObj.arr("version") ?: data.arr("version")
+        val versionFromArr = versionArr
+            ?.mapNotNull { (it as? JsonObject)?.long("version") }
+            ?.maxOrNull()
+        val version = versionFromArr
+            ?: playlistObj.obj("version")?.long("version")
             ?: playlistObj.long("version")
             ?: data.long("version")
             ?: 0L
 
-        // 解析当前播放曲目、播放/暂停态、进度（兼容网易云多种嵌套字段）
-        val playStatusObj = data.obj("playStatus") ?: data.obj("playInfo") ?: playlistObj.obj("playStatus")
-        val playCmdObj = data.obj("playCommand") ?: data.obj("lastCommand")
-        val currentTrackObj = data.obj("currentTrack") ?: playlistObj.obj("currentTrack")
+        val playInfo = parsePlayInfo(roomId, data, playlistObj)
+        val members = parseMembers(data).ifEmpty { parseMembers(playlistObj) }
+        log.d("syncSnapshot room=$roomId ids=${displayIds.size} ver=$version play=$playInfo keys=${data.keys}")
+        return TogetherSyncSnapshot(
+            displayListIds = displayIds,
+            playlistVersion = version,
+            playInfo = playInfo,
+            members = members
+        )
+    }
+
+    /** 上报心跳保活并解析服务端回传的实时播控状态（官方路径拼写为 heatbeat） */
+    suspend fun sendHeartbeat(
+        roomId: String,
+        songId: Long,
+        isPlaying: Boolean,
+        progressMs: Long
+    ): ListenTogetherPlayInfo? {
+        val root = client.postEapi(
+            apiPath = "/api/listen/together/heatbeat",
+            params = mapOf(
+                "roomId" to JsonPrimitive(roomId),
+                "songId" to JsonPrimitive(songId),
+                "playStatus" to JsonPrimitive(if (isPlaying) "PLAY" else "PAUSE"),
+                "progress" to JsonPrimitive(progressMs)
+            ),
+            checkBusinessCode = false
+        )
+        val data = root.obj("data") ?: return null
+        val playInfo = parsePlayInfo(roomId, data, null)
+        log.d("heartbeat room=$roomId code=${root.int("code")} play=$playInfo keys=${data.keys}")
+        return playInfo
+    }
+
+    /** 统一解析网易云一起听各接口返回的当前播放曲目、播放/暂停态与进度 */
+    private fun parsePlayInfo(
+        roomId: String,
+        data: JsonObject,
+        playlistObj: JsonObject?
+    ): ListenTogetherPlayInfo? {
+        val playStatusObj = data.obj("playStatus")
+            ?: data.obj("playInfo")
+            ?: data.obj("roomInfo")?.obj("playInfo")
+            ?: playlistObj?.obj("playStatus")
+        val playCmdObj = data.obj("playCommand")
+            ?: data.obj("lastCommand")
+            ?: data.obj("commandInfo")
+        val currentTrackObj = data.obj("currentTrack")
+            ?: playlistObj?.obj("currentTrack")
 
         val songId = playCmdObj?.long("targetSongId")
             ?: playCmdObj?.str("targetSongId")?.toLongOrNull()
             ?: playStatusObj?.long("songId")
             ?: playStatusObj?.str("songId")?.toLongOrNull()
+            ?: playStatusObj?.long("targetSongId")
+            ?: playStatusObj?.str("targetSongId")?.toLongOrNull()
             ?: currentTrackObj?.long("trackId")
             ?: currentTrackObj?.str("trackId")?.toLongOrNull()
             ?: currentTrackObj?.long("id")
-            ?: playlistObj.long("anchorSongId")
-            ?: playlistObj.str("anchorSongId")?.toLongOrNull()
             ?: data.long("songId")
+            ?: data.str("songId")?.toLongOrNull()
+            ?: data.obj("roomInfo")?.long("songId")
+            ?: playlistObj?.long("anchorSongId")
+            ?: playlistObj?.str("anchorSongId")?.toLongOrNull()
             ?: 0L
 
         val statusText = playCmdObj?.str("playStatus")
-            ?: playStatusObj?.str("status")
             ?: playStatusObj?.str("playStatus")
+            ?: playStatusObj?.str("status")
             ?: data.str("playStatus")
+            ?: data.str("status")
             ?: ""
+        val hasStatus = statusText.equals("PLAY", ignoreCase = true) ||
+            statusText.equals("PLAYING", ignoreCase = true) ||
+            statusText.equals("PAUSE", ignoreCase = true) ||
+            statusText.equals("PAUSED", ignoreCase = true)
         val isPlaying = when {
             statusText.equals("PLAY", ignoreCase = true) || statusText.equals("PLAYING", ignoreCase = true) -> true
             statusText.equals("PAUSE", ignoreCase = true) || statusText.equals("PAUSED", ignoreCase = true) -> false
-            else -> playStatusObj?.bool("playing") ?: false
+            else -> playStatusObj?.bool("playing") ?: data.bool("playing") ?: true
         }
 
         val progressMs = playCmdObj?.long("progress")
@@ -214,41 +277,13 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
             ?: data.long("clientSeq")
             ?: 0L
 
-        val playInfo = if (songId > 0L || statusText.isNotBlank()) {
-            ListenTogetherPlayInfo(
-                roomId = roomId,
-                songId = songId,
-                isPlaying = isPlaying,
-                progressMs = progressMs,
-                clientSeq = seq
-            )
-        } else null
-
-        val members = parseMembers(data).ifEmpty { parseMembers(playlistObj) }
-        return TogetherSyncSnapshot(
-            displayListIds = displayIds,
-            playlistVersion = version,
-            playInfo = playInfo,
-            members = members
-        )
-    }
-
-    /** 上报心跳保活（官方路径拼写为 heatbeat） */
-    suspend fun sendHeartbeat(
-        roomId: String,
-        songId: Long,
-        isPlaying: Boolean,
-        progressMs: Long
-    ) {
-        client.postEapi(
-            apiPath = "/api/listen/together/heatbeat",
-            params = mapOf(
-                "roomId" to JsonPrimitive(roomId),
-                "songId" to JsonPrimitive(songId),
-                "playStatus" to JsonPrimitive(if (isPlaying) "PLAY" else "PAUSE"),
-                "progress" to JsonPrimitive(progressMs)
-            ),
-            checkBusinessCode = false
+        if (songId <= 0L && !hasStatus) return null
+        return ListenTogetherPlayInfo(
+            roomId = roomId,
+            songId = songId,
+            isPlaying = isPlaying,
+            progressMs = progressMs,
+            clientSeq = seq
         )
     }
 

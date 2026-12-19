@@ -1147,7 +1147,21 @@ internal fun TogetherSharedQueueSheetContent(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
         )
         Spacer(Modifier.height(6.dp))
-        LazyColumn(modifier = Modifier.weight(1f)) {
+        if (tracks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "正在同步一起听专属歌单…\n也可在外部歌单点击「⋮」点歌加入",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.weight(1f)) {
             itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.id}" }) { _, track ->
                 val isCurrent = track.id == activeTrackId
                 val isLiked = likedTrackIds.contains(track.id) || track.isLiked
@@ -1208,6 +1222,7 @@ internal fun TogetherSharedQueueSheetContent(
                     }
                 }
             }
+        }
         }
     }
 }

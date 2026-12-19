@@ -205,6 +205,26 @@ class ListenTogetherManager @Inject constructor(
         )
     }
 
+    /** 一起听模式下严格在共同歌单内切下一首并同步给对方 */
+    fun skipSharedNext() {
+        val queue = _sharedQueue.value
+        if (queue.isEmpty()) return
+        val curId = playerController.playerState.value.currentTrack?.id
+        val curIdx = queue.indexOfFirst { it.id == curId }
+        val nextIdx = if (curIdx < 0) 0 else (curIdx + 1) % queue.size
+        playSharedTrack(queue[nextIdx])
+    }
+
+    /** 一起听模式下严格在共同歌单内切上一首并同步给对方 */
+    fun skipSharedPrevious() {
+        val queue = _sharedQueue.value
+        if (queue.isEmpty()) return
+        val curId = playerController.playerState.value.currentTrack?.id
+        val curIdx = queue.indexOfFirst { it.id == curId }
+        val prevIdx = if (curIdx <= 0) queue.lastIndex else curIdx - 1
+        playSharedTrack(queue[prevIdx])
+    }
+
     /** 上报本地播控操作（PLAY / PAUSE / SEEK / GOTO）给房间对方 */
     fun reportLocalCommand(
         commandType: String,
@@ -257,7 +277,7 @@ class ListenTogetherManager @Inject constructor(
 
     private suspend fun syncRemoteSnapshot(roomId: String) {
         val st = playerController.playerState.value
-        st.currentTrack?.let { activeTrack ->
+        val heartbeatPlayInfo = st.currentTrack?.let { activeTrack ->
             runCatching {
                 ncmClient.listenTogether.sendHeartbeat(
                     roomId = roomId,
@@ -265,10 +285,11 @@ class ListenTogetherManager @Inject constructor(
                     isPlaying = st.isPlaying,
                     progressMs = st.positionMs
                 )
-            }
+            }.getOrNull()
         }
 
         // 1. 实时校验房间状态：若对方已结束房间或退出，立刻同步更新或自动结束！
+        var roomSongId = 0L
         when (val statusRes = ncmClient.listenTogether.fetchStatusResult()) {
             is TogetherStatusResult.ClosedOrLeft -> {
                 log.i("ListenTogether room=$roomId closed or partner left")
@@ -279,6 +300,7 @@ class ListenTogetherManager @Inject constructor(
             is TogetherStatusResult.InRoom -> {
                 val prevCount = _room.value?.members?.size ?: 0
                 _room.value = statusRes.room
+                roomSongId = statusRes.room.songId
                 if (prevCount >= 2 && statusRes.room.members.size < 2) {
                     _roomClosedEvents.tryEmit("对方已离开一起听房间")
                 }
@@ -288,37 +310,65 @@ class ListenTogetherManager @Inject constructor(
             }
         }
 
-        // 2. 拉取房间共享歌单与对方实时播控状态
-        val snapshot = runCatching { ncmClient.listenTogether.fetchSyncSnapshot(roomId) }.getOrNull() ?: return
-        if (snapshot.playlistVersion > playlistVersion) {
-            playlistVersion = snapshot.playlistVersion
-        }
-        if (snapshot.members.size > (_room.value?.members?.size ?: 0)) {
-            _room.value = _room.value?.copy(members = snapshot.members)
-        }
+        // 2. 拉取房间专属共享歌单与对方实时播控状态
+        val snapshot = runCatching { ncmClient.listenTogether.fetchSyncSnapshot(roomId) }.getOrNull()
+        if (snapshot != null) {
+            if (snapshot.playlistVersion > playlistVersion) {
+                playlistVersion = snapshot.playlistVersion
+            }
+            if (snapshot.members.size > (_room.value?.members?.size ?: 0)) {
+                _room.value = _room.value?.copy(members = snapshot.members)
+            }
 
-        // 同步共同歌单（避开刚做完本地增删的 3 秒窗口防止被旧列表覆盖）
-        val now = System.currentTimeMillis()
-        if (now - lastLocalPlaylistEditMs >= 3_000L &&
-            snapshot.displayListIds.isNotEmpty() &&
-            snapshot.displayListIds != lastSyncedQueueIds
-        ) {
-            val tracks = runCatching {
-                ncmClient.song.fetchTrackDetailsBatched(snapshot.displayListIds)
-            }.getOrDefault(emptyList())
-            if (tracks.isNotEmpty()) {
-                lastSyncedQueueIds = snapshot.displayListIds
-                _sharedQueue.value = tracks
+            // 同步专属共同歌单（避开刚做完本地增删的 3 秒窗口防止被旧列表覆盖）
+            val now = System.currentTimeMillis()
+            if (now - lastLocalPlaylistEditMs >= 3_000L &&
+                snapshot.displayListIds.isNotEmpty() &&
+                snapshot.displayListIds != lastSyncedQueueIds
+            ) {
+                val tracks = runCatching {
+                    ncmClient.song.fetchTrackDetailsBatched(snapshot.displayListIds)
+                }.getOrDefault(emptyList())
+                if (tracks.isNotEmpty()) {
+                    lastSyncedQueueIds = snapshot.displayListIds
+                    _sharedQueue.value = tracks
+                }
             }
         }
 
-        // 3. 同步对方的切歌 / 暂停 / 播放 / 进度（避开刚做完本地播控的 2.5 秒窗口）
+        // 3. 合并心跳与快照播控态，同步对方的切歌 / 暂停 / 播放 / 进度
+        val now = System.currentTimeMillis()
         if (now - lastLocalActionMs < 2_500L) return
-        val playInfo = snapshot.playInfo ?: return
-        if (playInfo.clientSeq > 0L && playInfo.clientSeq == lastAppliedRemoteSeq) {
-            // 同一指令序号下仅校准较大进度偏移
-            val cur = playerController.playerState.value
-            if (playInfo.songId == cur.currentTrack?.id && kotlin.math.abs(playInfo.progressMs - cur.positionMs) > 4_000L) {
+
+        val snapPlay = snapshot?.playInfo
+        val playInfo = when {
+            snapPlay != null && heartbeatPlayInfo != null -> {
+                if (heartbeatPlayInfo.clientSeq > snapPlay.clientSeq) heartbeatPlayInfo
+                else if (snapPlay.songId > 0L) snapPlay
+                else heartbeatPlayInfo
+            }
+            snapPlay != null -> snapPlay
+            heartbeatPlayInfo != null -> heartbeatPlayInfo
+            roomSongId > 0L && playerController.playerState.value.currentTrack?.id != roomSongId -> {
+                com.cloudmusic.md3.core.model.ListenTogetherPlayInfo(
+                    roomId = roomId,
+                    songId = roomSongId,
+                    isPlaying = true,
+                    progressMs = 0L,
+                    clientSeq = 0L
+                )
+            }
+            else -> null
+        } ?: return
+
+        val currentState = playerController.playerState.value
+        val sameSong = playInfo.songId <= 0L || playInfo.songId == currentState.currentTrack?.id
+
+        if (playInfo.clientSeq > 0L && playInfo.clientSeq == lastAppliedRemoteSeq && sameSong) {
+            if (playInfo.isPlaying != currentState.isPlaying) {
+                scope.launch { playerController.setPlaying(playInfo.isPlaying) }
+            }
+            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 4_000L) {
                 scope.launch { playerController.seekTo(playInfo.progressMs) }
             }
             return
@@ -327,25 +377,46 @@ class ListenTogetherManager @Inject constructor(
             lastAppliedRemoteSeq = playInfo.clientSeq
         }
 
-        val currentState = playerController.playerState.value
-        if (playInfo.songId > 0L && playInfo.songId != currentState.currentTrack?.id) {
+        if (!sameSong && playInfo.songId > 0L) {
             val queue = _sharedQueue.value
             val inQueueIdx = queue.indexOfFirst { it.id == playInfo.songId }
+            val targetProgress = playInfo.progressMs
+            val targetPlaying = playInfo.isPlaying
             if (inQueueIdx >= 0) {
-                scope.launch { playerController.playTracks(queue, inQueueIdx) }
+                scope.launch {
+                    playerController.playTracks(queue, inQueueIdx)
+                    if (targetProgress > 2_000L) {
+                        delay(450L)
+                        playerController.seekTo(targetProgress)
+                    }
+                    if (!targetPlaying) {
+                        delay(450L)
+                        playerController.setPlaying(false)
+                    }
+                }
             } else {
                 val fetched = runCatching {
                     ncmClient.song.fetchTrackDetailsBatched(listOf(playInfo.songId))
                 }.getOrDefault(emptyList())
                 fetched.firstOrNull()?.let { remoteTrack ->
-                    scope.launch { playerController.playTrack(remoteTrack) }
+                    scope.launch {
+                        playerController.playTracks(listOf(remoteTrack), 0)
+                        if (targetProgress > 2_000L) {
+                            delay(450L)
+                            playerController.seekTo(targetProgress)
+                        }
+                        if (!targetPlaying) {
+                            delay(450L)
+                            playerController.setPlaying(false)
+                        }
+                    }
                 }
             }
         } else {
             if (playInfo.isPlaying != currentState.isPlaying) {
-                scope.launch { playerController.togglePlayPause() }
+                scope.launch { playerController.setPlaying(playInfo.isPlaying) }
             }
-            if (kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 3_500L) {
+            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 3_500L) {
                 scope.launch { playerController.seekTo(playInfo.progressMs) }
             }
         }

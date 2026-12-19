@@ -176,8 +176,24 @@ class PlayerViewModel @Inject constructor(
         DynamicIslandNotifier.post("已结束一起听", type = DynamicPillType.SUCCESS, durationMs = 2000L)
     }
 
-    fun reportTogetherCommand(commandType: String) {
-        listenTogetherManager.reportLocalCommand(commandType)
+    fun reportTogetherCommand(
+        commandType: String,
+        overrideProgressMs: Long? = null,
+        overridePlaying: Boolean? = null
+    ) {
+        listenTogetherManager.reportLocalCommand(
+            commandType = commandType,
+            overrideProgressMs = overrideProgressMs,
+            overridePlaying = overridePlaying
+        )
+    }
+
+    fun skipTogetherNext() {
+        listenTogetherManager.skipSharedNext()
+    }
+
+    fun skipTogetherPrevious() {
+        listenTogetherManager.skipSharedPrevious()
     }
 
     fun playTogetherSharedTrack(track: Track) {

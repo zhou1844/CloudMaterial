@@ -531,7 +531,7 @@ fun FullPlayerScreen(
                     chorusSegments = playerState.chorusSegments,
                     onSeek = {
                         viewModel.playerController.seekTo(it)
-                        viewModel.reportTogetherCommand("SEEK")
+                        viewModel.reportTogetherCommand("SEEK", overrideProgressMs = it)
                     }
                 )
 
@@ -560,16 +560,22 @@ fun FullPlayerScreen(
                         }
                     }
                     IconButton(onClick = {
-                        viewModel.playerController.skipPrevious()
-                        viewModel.reportTogetherCommand("GOTO")
+                        if (togetherRoom != null) {
+                            viewModel.skipTogetherPrevious()
+                        } else {
+                            viewModel.playerController.skipPrevious()
+                        }
                     }) {
                         Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一曲", tint = Color.White, modifier = Modifier.size(34.dp))
                     }
                     FilledIconButton(
                         onClick = {
-                            val wasPlaying = playerState.isPlaying
+                            val targetPlaying = !playerState.isPlaying
                             viewModel.playerController.togglePlayPause()
-                            viewModel.reportTogetherCommand(if (wasPlaying) "PAUSE" else "PLAY")
+                            viewModel.reportTogetherCommand(
+                                commandType = if (targetPlaying) "PLAY" else "PAUSE",
+                                overridePlaying = targetPlaying
+                            )
                         },
                         shape = CircleShape,
                         modifier = Modifier.size(66.dp)
@@ -581,8 +587,13 @@ fun FullPlayerScreen(
                         )
                     }
                     IconButton(onClick = {
-                        if (isRoamMode && onFmNext != null) onFmNext() else viewModel.playerController.skipNext()
-                        viewModel.reportTogetherCommand("GOTO")
+                        if (togetherRoom != null) {
+                            viewModel.skipTogetherNext()
+                        } else if (isRoamMode && onFmNext != null) {
+                            onFmNext()
+                        } else {
+                            viewModel.playerController.skipNext()
+                        }
                     }) {
                         Icon(Icons.Rounded.SkipNext, contentDescription = "下一曲", tint = Color.White, modifier = Modifier.size(34.dp))
                     }
@@ -794,7 +805,7 @@ fun FullPlayerScreen(
         ModalBottomSheet(onDismissRequest = { showQueueSheet = false }) {
             if (togetherRoom != null) {
                 TogetherSharedQueueSheetContent(
-                    tracks = togetherSharedQueue.ifEmpty { playerState.queue },
+                    tracks = togetherSharedQueue,
                     activeTrackId = playerState.currentTrack?.id,
                     likedTrackIds = likedIds,
                     onPlayTrack = { selected ->

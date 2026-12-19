@@ -213,6 +213,26 @@ class PlayerController @Inject constructor(
         }
     }
 
+    /** 显式设置播放或暂停态（供一起听双向同步使用，避免 toggle 竞态反转） */
+    fun setPlaying(playing: Boolean) {
+        val state = _playerState.value
+        if (!state.hasActiveTrack) return
+        if (playing) {
+            if (!exoPlayer.isPlaying) {
+                val activeTrack = state.currentTrack
+                if (exoPlayer.playbackState == Player.STATE_IDLE && activeTrack != null) {
+                    loadAndPlay(activeTrack, startPositionMs = state.positionMs)
+                } else {
+                    exoPlayer.play()
+                }
+            }
+        } else {
+            if (exoPlayer.isPlaying) {
+                exoPlayer.pause()
+            }
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
         exoPlayer.seekTo(clamped)
