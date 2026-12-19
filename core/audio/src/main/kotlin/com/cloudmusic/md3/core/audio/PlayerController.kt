@@ -85,8 +85,21 @@ class PlayerController @Inject constructor(
     private val _playHistory = MutableStateFlow<List<Track>>(emptyList())
     val playHistory: StateFlow<List<Track>> = _playHistory.asStateFlow()
 
+    /** 播放倍速（0.5x ~ 2.0x，默认 1.0x） */
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
+    /** 定时关闭剩余毫秒数（null 表示未开启倒计时） */
+    private val _sleepTimerRemainingMs = MutableStateFlow<Long?>(null)
+    val sleepTimerRemainingMs: StateFlow<Long?> = _sleepTimerRemainingMs.asStateFlow()
+
+    /** 是否播完当前歌曲后自动暂停 */
+    private val _sleepTimerStopAfterTrack = MutableStateFlow(false)
+    val sleepTimerStopAfterTrack: StateFlow<Boolean> = _sleepTimerStopAfterTrack.asStateFlow()
+
     private var loadTrackJob: Job? = null
     private var progressJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var mediaControllerBound: Boolean = false
 
     init {
@@ -400,7 +413,62 @@ class PlayerController @Inject constructor(
         updateAudioEffect(cfg.copy(activePresetId = preset.id))
     }
 
+    /** 设置播放倍速（0.5x ~ 2.0x） */
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = (Math.round(speed.coerceIn(0.5f, 2.0f) * 20f) / 20f)
+        _playbackSpeed.value = clamped
+        exoPlayer.setPlaybackSpeed(clamped)
+        log.i("Playback speed set to ${clamped}x")
+    }
+
+    /** 设置定时关闭（按分钟倒计时，到期自动暂停播放） */
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        _sleepTimerStopAfterTrack.value = false
+        if (minutes <= 0) {
+            _sleepTimerRemainingMs.value = null
+            return
+        }
+        val endAtMs = System.currentTimeMillis() + minutes * 60_000L
+        _sleepTimerRemainingMs.value = minutes * 60_000L
+        sleepTimerJob = scope.launch {
+            while (true) {
+                val left = endAtMs - System.currentTimeMillis()
+                if (left <= 0L) {
+                    _sleepTimerRemainingMs.value = null
+                    exoPlayer.pause()
+                    log.i("Sleep timer expired, playback paused")
+                    break
+                }
+                _sleepTimerRemainingMs.value = left
+                delay(1_000L)
+            }
+        }
+    }
+
+    /** 设置播完当前歌曲后自动暂停 */
+    fun setSleepTimerAfterCurrentTrack() {
+        sleepTimerJob?.cancel()
+        _sleepTimerRemainingMs.value = null
+        _sleepTimerStopAfterTrack.value = true
+        log.i("Sleep timer set to stop after current track")
+    }
+
+    /** 取消定时关闭 */
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        _sleepTimerRemainingMs.value = null
+        _sleepTimerStopAfterTrack.value = false
+    }
+
     private fun onTrackEnded() {
+        if (_sleepTimerStopAfterTrack.value) {
+            _sleepTimerStopAfterTrack.value = false
+            exoPlayer.pause()
+            exoPlayer.seekTo(0L)
+            log.i("Stopped playback after current track (sleep timer)")
+            return
+        }
         val state = _playerState.value
         if (state.playMode == PlayMode.SINGLE) {
             exoPlayer.seekTo(0L)

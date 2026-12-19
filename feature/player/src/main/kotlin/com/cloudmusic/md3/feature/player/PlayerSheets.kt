@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -44,8 +45,10 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -801,8 +804,14 @@ internal fun SecondaryMenuSheetContent(
     track: Track?,
     currentQualityLabel: String = "",
     isInTogetherRoom: Boolean = false,
+    playbackSpeed: Float = 1.0f,
+    sleepTimerRemainingMs: Long? = null,
+    sleepTimerStopAfterTrack: Boolean = false,
     onOpenArtist: (Long) -> Unit,
     onOpenArtistPicker: () -> Unit,
+    onOpenAlbum: (Long) -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
+    onOpenSpeed: () -> Unit = {},
     onOpenQuality: () -> Unit = {},
     onOpenListenTogether: () -> Unit = {},
     onShareTrack: () -> Unit = {},
@@ -811,6 +820,20 @@ internal fun SecondaryMenuSheetContent(
     onDownloadTrack: () -> Unit
 ) {
     val validArtists = track?.artists?.filter { it.id > 0L }.orEmpty()
+    val albumId = track?.album?.id ?: 0L
+    val albumName = track?.album?.name.orEmpty()
+    val sleepActive = sleepTimerStopAfterTrack || (sleepTimerRemainingMs != null && sleepTimerRemainingMs > 0L)
+    val sleepLabel = when {
+        sleepTimerStopAfterTrack -> "播完本曲停"
+        sleepTimerRemainingMs != null && sleepTimerRemainingMs > 0L -> {
+            val sec = sleepTimerRemainingMs / 1000L
+            "定时 · %02d:%02d".format(sec / 60, sec % 60)
+        }
+        else -> "定时关闭"
+    }
+    val speedActive = kotlin.math.abs(playbackSpeed - 1.0f) > 0.01f
+    val speedLabel = if (speedActive) "倍速 · ${"%.2f".format(playbackSpeed).trimEnd('0').trimEnd('.')}x" else "倍速播放"
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -870,53 +893,216 @@ internal fun SecondaryMenuSheetContent(
                 onClick = onOpenQuality,
                 modifier = Modifier.weight(1f)
             )
-            if (validArtists.isNotEmpty()) {
-                Md3MenuCapsule(
-                    icon = Icons.Rounded.Person,
-                    label = if (validArtists.size == 1) "歌手主页" else "查看歌手 (${validArtists.size})",
-                    onClick = {
-                        if (validArtists.size == 1) onOpenArtist(validArtists.first().id)
-                        else onOpenArtistPicker()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Md3MenuCapsule(
-                    icon = Icons.Rounded.Image,
-                    label = "保存封面",
-                    onClick = onDownloadCover,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Person,
+                label = when {
+                    validArtists.isEmpty() -> "歌手主页"
+                    validArtists.size == 1 -> "歌手主页"
+                    else -> "查看歌手 (${validArtists.size})"
+                },
+                onClick = {
+                    if (validArtists.size == 1) onOpenArtist(validArtists.first().id)
+                    else if (validArtists.size > 1) onOpenArtistPicker()
+                },
+                modifier = Modifier.weight(1f)
+            )
         }
 
-        // 第 3 行：音效均衡器 | 下载歌曲
+        // 第 3 行：所在专辑 | 定时关闭
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Album,
+                label = if (albumId > 0L && albumName.isNotBlank()) "专辑 · $albumName" else "所在专辑",
+                onClick = { if (albumId > 0L) onOpenAlbum(albumId) },
+                modifier = Modifier.weight(1f)
+            )
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Timer,
+                label = sleepLabel,
+                highlighted = sleepActive,
+                onClick = onOpenSleepTimer,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // 第 4 行：倍速播放 | 音效均衡器
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Speed,
+                label = speedLabel,
+                highlighted = speedActive,
+                onClick = onOpenSpeed,
+                modifier = Modifier.weight(1f)
+            )
             Md3MenuCapsule(
                 icon = Icons.Rounded.Equalizer,
                 label = "音效均衡器",
                 onClick = onOpenEq,
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        // 第 5 行：下载歌曲 | 保存高清封面
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Md3MenuCapsule(
                 icon = Icons.Rounded.Download,
                 label = "下载歌曲",
                 onClick = onDownloadTrack,
                 modifier = Modifier.weight(1f)
             )
-        }
-
-        // 第 4 行（存在歌手时展示保存高清封面胶囊）
-        if (validArtists.isNotEmpty()) {
             Md3MenuCapsule(
                 icon = Icons.Rounded.Image,
-                label = "保存高清歌曲封面",
+                label = "保存高清封面",
                 onClick = onDownloadCover,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+/** 定时关闭面板（纯正 MD3 胶囊风格） */
+@Composable
+internal fun SleepTimerSheetContent(
+    remainingMs: Long?,
+    stopAfterTrack: Boolean,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectAfterTrack: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val isActive = stopAfterTrack || (remainingMs != null && remainingMs > 0L)
+    val statusText = when {
+        stopAfterTrack -> "当前设置：播完本首歌曲后自动暂停"
+        remainingMs != null && remainingMs > 0L -> {
+            val sec = remainingMs / 1000L
+            "剩余时间：%02d:%02d".format(sec / 60, sec % 60)
+        }
+        else -> "未开启定时关闭"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+            Text("定时关闭", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        val presets = listOf(10, 15, 30, 45, 60, 90)
+        presets.chunked(3).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowItems.forEach { min ->
+                    Md3MenuCapsule(
+                        icon = Icons.Rounded.Timer,
+                        label = "${min} 分钟",
+                        onClick = { onSelectMinutes(min) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Check,
+                label = "播完当前歌曲",
+                highlighted = stopAfterTrack,
+                onClick = onSelectAfterTrack,
+                modifier = Modifier.weight(1f)
+            )
+            Md3MenuCapsule(
+                icon = Icons.Rounded.Close,
+                label = "关闭定时",
+                onClick = onCancel,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+/** 倍速播放面板（纯正 MD3 胶囊风格 + 精细滑动条） */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PlaybackSpeedSheetContent(
+    currentSpeed: Float,
+    onSetSpeed: (Float) -> Unit
+) {
+    val presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("倍速播放", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                text = "${"%.2f".format(currentSpeed)}x",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Slider(
+            value = currentSpeed,
+            onValueChange = { onSetSpeed(it) },
+            valueRange = 0.5f..2.0f,
+            steps = 29,
+            modifier = Modifier.fillMaxWidth()
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            presets.forEach { spd ->
+                val selected = kotlin.math.abs(currentSpeed - spd) < 0.02f
+                Box(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        )
+                        .clickable { onSetSpeed(spd) }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${"%.2f".format(spd).trimEnd('0').trimEnd('.')}x",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
         }
     }
 }

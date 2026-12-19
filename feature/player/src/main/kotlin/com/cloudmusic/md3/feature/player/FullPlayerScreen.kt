@@ -128,6 +128,7 @@ import com.cloudmusic.md3.core.model.PlayMode
 fun FullPlayerScreen(
     onDismiss: () -> Unit,
     onOpenArtist: (Long) -> Unit = {},
+    onOpenAlbum: (Long) -> Unit = {},
     onOpenUserProfile: (Long) -> Unit = {},
     onOpenUserProfileFromComments: (Long) -> Unit = onOpenUserProfile,
     initialOpenComments: Boolean = false,
@@ -152,6 +153,9 @@ fun FullPlayerScreen(
     val togetherSharedQueue by viewModel.togetherSharedQueue.collectAsStateWithLifecycle()
     val isTogetherBusy by viewModel.isTogetherBusy.collectAsStateWithLifecycle()
     val isTogetherRecommending by viewModel.isTogetherRecommending.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
+    val sleepTimerStopAfterTrack by viewModel.sleepTimerStopAfterTrack.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
 
     val palette = LocalAlbumPalette.current
@@ -183,6 +187,8 @@ fun FullPlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showArtistPicker by remember { mutableStateOf(false) }
     var showVolumeSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var pendingAddToPlaylistTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
@@ -896,7 +902,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // 二级实用菜单（MD3 胶囊风格：一起听、分享、查看歌手、音质、音效、下载、封面）
+    // 二级实用菜单（MD3 胶囊风格：一起听、分享、查看歌手、所在专辑、定时关闭、倍速播放、音质、音效、下载、封面）
     if (showSecondaryMenuSheet) {
         val currentQualityLabel = (playerState.activePlaybackUrl?.actualQuality ?: playerState.preferredQuality).label
         ModalBottomSheet(onDismissRequest = { showSecondaryMenuSheet = false }) {
@@ -904,6 +910,9 @@ fun FullPlayerScreen(
                 track = track,
                 currentQualityLabel = currentQualityLabel,
                 isInTogetherRoom = togetherRoom != null,
+                playbackSpeed = playbackSpeed,
+                sleepTimerRemainingMs = sleepTimerRemainingMs,
+                sleepTimerStopAfterTrack = sleepTimerStopAfterTrack,
                 onOpenArtist = { artistId ->
                     showSecondaryMenuSheet = false
                     onDismiss()
@@ -912,6 +921,19 @@ fun FullPlayerScreen(
                 onOpenArtistPicker = {
                     showSecondaryMenuSheet = false
                     showArtistPicker = true
+                },
+                onOpenAlbum = { albumId ->
+                    showSecondaryMenuSheet = false
+                    onDismiss()
+                    onOpenAlbum(albumId)
+                },
+                onOpenSleepTimer = {
+                    showSecondaryMenuSheet = false
+                    showSleepTimerSheet = true
+                },
+                onOpenSpeed = {
+                    showSecondaryMenuSheet = false
+                    showSpeedSheet = true
                 },
                 onOpenQuality = {
                     showSecondaryMenuSheet = false
@@ -946,6 +968,38 @@ fun FullPlayerScreen(
                     showSecondaryMenuSheet = false
                     viewModel.downloadCurrentTrack()
                 }
+            )
+        }
+    }
+
+    // 定时关闭面板
+    if (showSleepTimerSheet) {
+        ModalBottomSheet(onDismissRequest = { showSleepTimerSheet = false }) {
+            SleepTimerSheetContent(
+                remainingMs = sleepTimerRemainingMs,
+                stopAfterTrack = sleepTimerStopAfterTrack,
+                onSelectMinutes = { min ->
+                    viewModel.setSleepTimerMinutes(min)
+                    showSleepTimerSheet = false
+                },
+                onSelectAfterTrack = {
+                    viewModel.setSleepTimerAfterCurrentTrack()
+                    showSleepTimerSheet = false
+                },
+                onCancel = {
+                    viewModel.cancelSleepTimer()
+                    showSleepTimerSheet = false
+                }
+            )
+        }
+    }
+
+    // 倍速播放面板
+    if (showSpeedSheet) {
+        ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
+            PlaybackSpeedSheetContent(
+                currentSpeed = playbackSpeed,
+                onSetSpeed = { viewModel.setPlaybackSpeed(it) }
             )
         }
     }

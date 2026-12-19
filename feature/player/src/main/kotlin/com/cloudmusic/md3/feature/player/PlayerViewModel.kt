@@ -92,6 +92,32 @@ class PlayerViewModel @Inject constructor(
     val playerState: StateFlow<PlayerState> = playerController.playerState
     val lyrics: StateFlow<LyricDocument?> = playerController.lyrics
     val audioEffectConfig: StateFlow<AudioEffectConfig> = playerController.audioEffectConfig
+    val playbackSpeed: StateFlow<Float> = playerController.playbackSpeed
+    val sleepTimerRemainingMs: StateFlow<Long?> = playerController.sleepTimerRemainingMs
+    val sleepTimerStopAfterTrack: StateFlow<Boolean> = playerController.sleepTimerStopAfterTrack
+
+    fun setPlaybackSpeed(speed: Float) {
+        playerController.setPlaybackSpeed(speed)
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        playerController.setSleepTimerMinutes(minutes)
+        if (minutes > 0) {
+            DynamicIslandNotifier.post("已开启定时关闭", "${minutes} 分钟后自动暂停", DynamicPillType.SUCCESS, durationMs = 2000L)
+        } else {
+            DynamicIslandNotifier.post("已关闭定时关闭", type = DynamicPillType.SUCCESS, durationMs = 1800L)
+        }
+    }
+
+    fun setSleepTimerAfterCurrentTrack() {
+        playerController.setSleepTimerAfterCurrentTrack()
+        DynamicIslandNotifier.post("已开启定时关闭", "播完当前歌曲后自动暂停", DynamicPillType.SUCCESS, durationMs = 2000L)
+    }
+
+    fun cancelSleepTimer() {
+        playerController.cancelSleepTimer()
+        DynamicIslandNotifier.post("已关闭定时关闭", type = DynamicPillType.SUCCESS, durationMs = 1800L)
+    }
     val activeDownloads: StateFlow<Map<Long, DownloadProgress>> = downloadManager.activeDownloads
 
     val customEqPresets: StateFlow<List<EqPreset>> = playerController.customEqPresets

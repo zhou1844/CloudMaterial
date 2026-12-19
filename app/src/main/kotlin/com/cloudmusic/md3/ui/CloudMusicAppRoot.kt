@@ -184,6 +184,7 @@ fun CloudMusicAppRoot(
                         FullPlayerScreen(
                             onDismiss = {},
                             onOpenArtist = ::openArtist,
+                            onOpenAlbum = ::openAlbum,
                             onOpenUserProfile = ::openUser,
                             isRoamMode = true,
                             onFmDislike = { roamViewModel.dislikeCurrentTrack() },
@@ -330,6 +331,7 @@ fun CloudMusicAppRoot(
                 FullPlayerScreen(
                     onDismiss = { showFullPlayer = false },
                     onOpenArtist = ::openArtist,
+                    onOpenAlbum = ::openAlbum,
                     onOpenUserProfile = ::openUser,
                     onOpenUserProfileFromComments = { uid ->
                         returnOriginEntryId = backStackEntry?.id
