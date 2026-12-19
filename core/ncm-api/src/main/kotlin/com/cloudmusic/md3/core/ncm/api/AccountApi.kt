@@ -298,13 +298,17 @@ class AccountApi(private val client: NcmHttpClient) {
         }
     }
 
-    /** 创建新歌单（可选同时上传裁剪后的自定义歌单封面） */
-    suspend fun createPlaylist(name: String, coverJpegBytes: ByteArray? = null): PlaylistSummary {
+    /** 创建新歌单（支持公开/隐私与可选上传裁剪后的自定义歌单封面） */
+    suspend fun createPlaylist(
+        name: String,
+        isPrivate: Boolean = false,
+        coverJpegBytes: ByteArray? = null
+    ): PlaylistSummary {
         val root = client.postEapi(
             apiPath = "/api/playlist/create",
             params = mapOf(
                 "name" to JsonPrimitive(name),
-                "privacy" to JsonPrimitive("0"),
+                "privacy" to JsonPrimitive(if (isPrivate) "10" else "0"),
                 "type" to JsonPrimitive("NORMAL")
             )
         )
@@ -325,6 +329,17 @@ class AccountApi(private val client: NcmHttpClient) {
             creatorId = plObj?.long("userId") ?: plObj?.obj("creator")?.long("userId") ?: 0L,
             isSubscribed = false,
             isLikedPlaylist = false
+        )
+    }
+
+    /** 设置已有自建歌单的公开或隐私状态（privacy: 0=公开, 10=隐私） */
+    suspend fun updatePlaylistPrivacy(playlistId: Long, isPrivate: Boolean) {
+        client.postEapi(
+            apiPath = "/api/playlist/update/privacy",
+            params = mapOf(
+                "id" to JsonPrimitive(playlistId),
+                "privacy" to JsonPrimitive(if (isPrivate) 10 else 0)
+            )
         )
     }
 

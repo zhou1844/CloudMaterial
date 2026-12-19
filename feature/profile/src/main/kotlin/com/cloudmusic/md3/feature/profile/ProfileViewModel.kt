@@ -105,24 +105,24 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
-    /** 创建新歌单（支持可选自定义封面）并刷新账户歌单列表 */
-    fun createPlaylist(name: String, coverJpegBytes: ByteArray?) {
+    /** 创建新歌单（支持公开/隐私与可选自定义封面）并刷新账户歌单列表 */
+    fun createPlaylist(name: String, isPrivate: Boolean, coverJpegBytes: ByteArray?) {
         if (!ncmClient.isLoggedIn) {
             DynamicIslandNotifier.post("请先登录账号", "登录后可创建歌单", DynamicPillType.ERROR)
             return
         }
         viewModelScope.launch {
             DynamicIslandNotifier.post(
-                title = "正在创建歌单",
+                title = if (isPrivate) "正在创建隐私歌单" else "正在创建公开歌单",
                 subtitle = name,
                 type = DynamicPillType.UPLOAD_START,
                 durationMs = 2400L
             )
             runCatching {
-                ncmClient.account.createPlaylist(name, coverJpegBytes)
+                ncmClient.account.createPlaylist(name, isPrivate, coverJpegBytes)
             }.onSuccess { created ->
                 DynamicIslandNotifier.post(
-                    title = "歌单创建成功",
+                    title = if (isPrivate) "隐私歌单创建成功" else "公开歌单创建成功",
                     subtitle = created.name,
                     type = DynamicPillType.SUCCESS,
                     durationMs = 2400L

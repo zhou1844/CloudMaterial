@@ -521,3 +521,9 @@
   - 新增共享组件 `CreatePlaylistDialog`（集成正方形封面交互裁剪），在「我的 → 我的歌单」右侧提供 `+ 新建歌单` 入口，并在播放页长按红心「添加到歌单」顶部提供 `+ 新建歌单并收藏` 胶囊入口。
 - **全局升级为舒适粗体字体系**：`CloudMusicTypography` 统一提升至 `ExtraBold / Bold / SemiBold` 字重，全应用观感更饱满清晰。
 - **彻底修复一起听对方拖动进度后仍不断回溯到某静态节点**：`ListenTogetherManager` 记录 `lastAppliedRemoteProgressMs` 并校验 `remoteProgressChanged`（仅当服务端返回的进度确实发生变化且非已应用过的静态快照时才触发对齐），彻底杜绝静态快照反复回滚。
+
+### 20. 全局更粗字体体系 + 歌单公开/私密创建与设置（CloudMaterial v0.1）
+- **全局更粗字体体系**：`CloudMusicTypography` 全面提升至 `Black / ExtraBold / Bold`（正文与标签全部 `Bold`，标题 `ExtraBold / Black`），并通过 `ProvideTextStyle` 确保未显式指定样式的文本同样默认粗体。
+- **新建与已有自建歌单支持设置「公开 / 隐私」**：
+  - `CreatePlaylistDialog` 新增「公开歌单 / 隐私歌单」MD3 胶囊开关（`/api/playlist/create` 传入 `privacy = 10/0`）；
+  - `AccountApi.updatePlaylistPrivacy()` 接入 `/api/playlist/update/privacy`，自建歌单详情页右上角新增隐私锁图标，支持一键切换公开或隐私歌单。

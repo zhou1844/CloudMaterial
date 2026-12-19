@@ -290,8 +290,8 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 新建歌单（含可选自定义封面）并自动将指定歌曲收藏进去 */
-    fun createPlaylistAndAddTrack(name: String, coverJpegBytes: ByteArray?, track: Track?) {
+    /** 新建歌单（支持公开/隐私与可选自定义封面）并自动将指定歌曲收藏进去 */
+    fun createPlaylistAndAddTrack(name: String, isPrivate: Boolean, coverJpegBytes: ByteArray?, track: Track?) {
         if (!ncmClient.isLoggedIn) {
             DynamicIslandNotifier.post("请先登录账号", "登录后可创建歌单", DynamicPillType.ERROR)
             return
@@ -299,13 +299,13 @@ class PlayerViewModel @Inject constructor(
         val user = currentProfile.value
         viewModelScope.launch(Dispatchers.IO) {
             DynamicIslandNotifier.post(
-                title = "正在创建歌单",
+                title = if (isPrivate) "正在创建隐私歌单" else "正在创建公开歌单",
                 subtitle = name,
                 type = DynamicPillType.UPLOAD_START,
                 durationMs = 2400L
             )
             runCatching {
-                val created = ncmClient.account.createPlaylist(name, coverJpegBytes)
+                val created = ncmClient.account.createPlaylist(name, isPrivate, coverJpegBytes)
                 if (track != null) {
                     ncmClient.account.addTrackToPlaylist(created.id, track.id)
                 }

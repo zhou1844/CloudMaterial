@@ -639,6 +639,32 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
+    /** 设置当前自建歌单为公开或隐私歌单 */
+    fun updatePlaylistPrivacy(isPrivate: Boolean) {
+        val pid = _uiState.value.detail?.summary?.id ?: 0L
+        if (pid <= 0L || !_uiState.value.isOwnerPlaylist) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                ncmClient.account.updatePlaylistPrivacy(pid, isPrivate)
+            }.onSuccess {
+                DynamicIslandNotifier.post(
+                    title = if (isPrivate) "已设为隐私歌单" else "已设为公开歌单",
+                    subtitle = _uiState.value.detail?.summary?.name,
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2400L
+                )
+            }.onFailure { err ->
+                log.w("Update playlist privacy failed: ${err.message}")
+                DynamicIslandNotifier.post(
+                    title = "设置歌单权限失败",
+                    subtitle = err.message ?: "网易云可能限制该歌单更改权限",
+                    type = DynamicPillType.ERROR,
+                    durationMs = 3000L
+                )
+            }
+        }
+    }
+
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
     }

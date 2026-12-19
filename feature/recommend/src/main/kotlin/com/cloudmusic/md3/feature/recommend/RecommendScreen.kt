@@ -45,9 +45,11 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -410,6 +412,7 @@ fun PlaylistDetailScreen(
 
     var showSearchBar by remember { mutableStateOf(false) }
     var showFilterBar by remember { mutableStateOf(false) }
+    var showPrivacySheet by remember { mutableStateOf(false) }
     var showCloudUploadSheet by remember { mutableStateOf(false) }
     var showCoverMenuSheet by remember { mutableStateOf(false) }
     var pendingCropCoverUri by remember { mutableStateOf<Uri?>(null) }
@@ -559,6 +562,18 @@ fun PlaylistDetailScreen(
                                 contentDescription = "歌单内搜索",
                                 tint = if (showSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
                             )
+                        }
+                        // 自建非喜欢歌单：支持设置公开/隐私权限
+                        val summary = state.detail?.summary
+                        val isLikedMusicPl = summary?.isLikedPlaylist == true || summary?.name?.endsWith("喜欢的音乐") == true
+                        if (state.isOwnerPlaylist && playlistId > 0L && !isLikedMusicPl) {
+                            IconButton(onClick = { showPrivacySheet = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "设置歌单公开或隐私",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
                         }
                         IconButton(onClick = { showFilterBar = !showFilterBar }) {
                             Icon(
@@ -954,6 +969,64 @@ fun PlaylistDetailScreen(
                                 maxLines = 1
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // 自建歌单公开 / 隐私设置胶囊弹窗
+    if (showPrivacySheet) {
+        ModalBottomSheet(onDismissRequest = { showPrivacySheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "歌单隐私设置",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable {
+                                showPrivacySheet = false
+                                viewModel.updatePlaylistPrivacy(isPrivate = false)
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text("设为公开", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable {
+                                showPrivacySheet = false
+                                viewModel.updatePlaylistPrivacy(isPrivate = true)
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text("设为隐私", style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }

@@ -281,9 +281,9 @@ fun ProfileScreen(
             selectedCoverBytes = newPlCoverBytes,
             onPickCoverClick = { newPlCoverPicker.launch("image/*") },
             onDismiss = { showCreatePlaylistDialog = false },
-            onCreate = { name ->
+            onCreate = { name, isPrivate ->
                 showCreatePlaylistDialog = false
-                viewModel.createPlaylist(name, newPlCoverBytes)
+                viewModel.createPlaylist(name, isPrivate, newPlCoverBytes)
             }
         )
         pendingPlCropUri?.let { uri ->

@@ -681,10 +681,10 @@ fun FullPlayerScreen(
                 showCreatePlaylistDialog = false
                 pendingAddToPlaylistTrack = null
             },
-            onCreate = { name ->
+            onCreate = { name, isPrivate ->
                 showCreatePlaylistDialog = false
                 pendingAddToPlaylistTrack = null
-                viewModel.createPlaylistAndAddTrack(name, newPlCoverBytes, targetForNewPl)
+                viewModel.createPlaylistAndAddTrack(name, isPrivate, newPlCoverBytes, targetForNewPl)
             }
         )
         pendingPlCropUri?.let { uri ->
