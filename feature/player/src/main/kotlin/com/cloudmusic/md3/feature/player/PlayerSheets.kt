@@ -170,13 +170,7 @@ internal fun QualitySelectorSheet(
     }
 }
 
-/**
- * NetEase-inspired sleek dark Comments sheet with:
- * - Clean `评论(N)` header + `推荐  最热  最新` text tabs
- * - Infinite scroll pagination (automatically loads next pages near bottom)
- * - Tapping author avatar/nickname opens their User Profile
- * - Nested reply preview + pinned bottom composer pill
- */
+/** 评论区内容面板（原生 120Hz 丝滑滑动 + 页内展开二级回复 + 跳转主页原位记忆） */
 @Composable
 internal fun CommentsSheetContent(
     state: CommentSheetState,
@@ -184,14 +178,20 @@ internal fun CommentsSheetContent(
     onSortChange: (CommentSortType) -> Unit,
     onLoadMore: () -> Unit,
     onLikeComment: (CommentItem) -> Unit,
-    onReplyClick: (CommentItem) -> Unit,
+    onReplyClick: (CommentItem, Long) -> Unit,
     onClearReply: () -> Unit,
-    onOpenFloorReplies: (CommentItem) -> Unit,
+    onToggleInlineReplies: (CommentItem) -> Unit,
+    onLoadMoreInlineReplies: (Long) -> Unit,
+    onLikeInlineReply: (Long, CommentItem) -> Unit,
+    onSaveScrollPosition: (Int, Int) -> Unit,
     onOpenAuthorProfile: (Long) -> Unit,
     onSubmit: (String) -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = state.savedScrollIndex,
+        initialFirstVisibleItemScrollOffset = state.savedScrollOffset
+    )
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -207,18 +207,22 @@ internal fun CommentsSheetContent(
         }
     }
 
+    fun openAuthor(uid: Long) {
+        onSaveScrollPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        onOpenAuthorProfile(uid)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.90f)
+            .fillMaxHeight(0.88f)
             .padding(horizontal = 16.dp)
-            .padding(bottom = 16.dp)
+            .padding(bottom = 14.dp)
     ) {
-        // Header row matching reference screenshot: `评论(954)` on left, `推荐 最热 最新` on right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 8.dp),
+                .padding(top = 14.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -278,11 +282,18 @@ internal fun CommentsSheetContent(
                 contentPadding = PaddingValues(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(state.comments, key = { it.commentId }) { item ->
+                items(
+                    items = state.comments,
+                    key = { it.commentId },
+                    contentType = { "comment_item" }
+                ) { item ->
+                    val inlineState = state.inlineReplies[item.commentId]
+                    val isExpanded = inlineState?.isExpanded == true
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onReplyClick(item) }
+                            .clickable { onReplyClick(item, item.commentId) }
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AsyncImage(
@@ -293,13 +304,13 @@ internal fun CommentsSheetContent(
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { onOpenAuthorProfile(item.author.userId) }
+                                    .clickable { openAuthor(item.author.userId) }
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { onOpenAuthorProfile(item.author.userId) }
+                                    .clickable { openAuthor(item.author.userId) }
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -357,34 +368,153 @@ internal fun CommentsSheetContent(
                             modifier = Modifier.padding(start = 46.dp)
                         )
 
-                        if (!item.repliedContent.isNullOrBlank() && item.repliedTo != null) {
-                            Row(
-                                modifier = Modifier
-                                    .padding(start = 46.dp, top = 8.dp)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.05f))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                            ) {
+                        // 页内直接展开二级回复（含展开/收起按钮与加载更多）
+                        if (item.replyCount > 0 || (inlineState != null && inlineState.replies.isNotEmpty())) {
+                            if (!isExpanded) {
                                 Text(
-                                    text = "@${item.repliedTo!!.nickname}：${item.repliedContent}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "── 展开 ${maxOf(item.replyCount, inlineState?.replies?.size ?: 0)} 条回复 ⌄",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(start = 46.dp, top = 6.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onToggleInlineReplies(item) }
+                                        .padding(vertical = 4.dp, horizontal = 4.dp)
                                 )
-                            }
-                        }
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(start = 46.dp, top = 8.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (inlineState?.isLoading == true) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Text(
+                                                text = "正在加载回复...",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    } else {
+                                        inlineState?.replies.orEmpty().forEach { reply ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { onReplyClick(reply, item.commentId) }
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    AsyncImage(
+                                                        model = reply.author.avatarUrl,
+                                                        contentDescription = reply.author.nickname,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .size(26.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                            .clickable { openAuthor(reply.author.userId) }
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clickable { openAuthor(reply.author.userId) }
+                                                    ) {
+                                                        Text(
+                                                            text = reply.author.nickname,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = buildString {
+                                                                append(reply.timeDisplay)
+                                                                if (!reply.ipLocation.isNullOrBlank()) append(" ${reply.ipLocation}")
+                                                            },
+                                                            fontSize = 10.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .clickable { onLikeInlineReply(item.commentId, reply) }
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    ) {
+                                                        if (reply.likedCount > 0) {
+                                                            Text(
+                                                                text = "${reply.likedCount}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (reply.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Spacer(Modifier.width(3.dp))
+                                                        }
+                                                        Icon(
+                                                            imageVector = if (reply.liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                                                            contentDescription = "点赞回复",
+                                                            tint = if (reply.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(4.dp))
+                                                val displayReplyText = if (reply.repliedTo != null && reply.repliedTo!!.userId != item.author.userId) {
+                                                    "回复 @${reply.repliedTo!!.nickname}：${reply.content}"
+                                                } else {
+                                                    reply.content
+                                                }
+                                                Text(
+                                                    text = displayReplyText,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    lineHeight = 20.sp,
+                                                    modifier = Modifier.padding(start = 34.dp)
+                                                )
+                                            }
+                                        }
 
-                        if (item.replyCount > 0) {
-                            Text(
-                                text = "── 展开 ${item.replyCount} 条回复 ›",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(start = 46.dp, top = 6.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onOpenFloorReplies(item) }
-                                    .padding(vertical = 4.dp, horizontal = 4.dp)
-                            )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 34.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (inlineState?.isLoadingMore == true) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                            } else if (inlineState?.hasMore == true) {
+                                                Text(
+                                                    text = "展开更多回复 ⌄",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable { onLoadMoreInlineReplies(item.commentId) }
+                                                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "收起回复 ⌃",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { onToggleInlineReplies(item) }
+                                                    .padding(vertical = 2.dp, horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     HorizontalDivider(
@@ -394,7 +524,7 @@ internal fun CommentsSheetContent(
                 }
 
                 if (state.isLoadingMore) {
-                    item {
+                    item(key = "loading_more") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -405,7 +535,7 @@ internal fun CommentsSheetContent(
                         }
                     }
                 } else if (state.hasMore && state.comments.isNotEmpty()) {
-                    item {
+                    item(key = "load_more_btn") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -418,7 +548,7 @@ internal fun CommentsSheetContent(
                         }
                     }
                 } else if (!state.hasMore && state.comments.isNotEmpty()) {
-                    item {
+                    item(key = "all_loaded") {
                         Text(
                             text = "已加载全部评论",
                             style = MaterialTheme.typography.labelMedium,
@@ -432,26 +562,7 @@ internal fun CommentsSheetContent(
             }
         }
 
-        // 底部评论输入条
-        state.replyTarget?.let { target ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    "正在回复 @${target.author.nickname}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                IconButton(onClick = onClearReply, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "取消回复", modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-
+        // 底部评论输入条（回复他人时不额外弹出独立回复栏，直接在输入框内提示并可一键清除）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -462,7 +573,19 @@ internal fun CommentsSheetContent(
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                placeholder = { Text(if (state.replyTarget != null) "回复 @${state.replyTarget.author.nickname}..." else "听了这么多，可能你有话想说") },
+                placeholder = {
+                    Text(
+                        if (state.replyTarget != null) "回复 @${state.replyTarget.author.nickname}..."
+                        else "听了这么多，可能你有话想说"
+                    )
+                },
+                trailingIcon = if (state.replyTarget != null) {
+                    {
+                        IconButton(onClick = onClearReply, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "取消回复", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                } else null,
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.weight(1f)

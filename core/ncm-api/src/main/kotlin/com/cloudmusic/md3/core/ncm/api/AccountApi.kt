@@ -105,6 +105,56 @@ class AccountApi(private val client: NcmHttpClient) {
         )
     }
 
+    /** 拉取指定用户的关注列表 */
+    suspend fun fetchUserFollows(userId: Long, limit: Int = 80, offset: Int = 0): List<UserProfile> {
+        val root = client.postEapi(
+            apiPath = "/api/user/getfollows/$userId",
+            params = mapOf(
+                "limit" to JsonPrimitive(limit),
+                "offset" to JsonPrimitive(offset),
+                "order" to JsonPrimitive(true)
+            )
+        )
+        return root.arr("follow")?.mapNotNull { elem ->
+            parseSimpleUser(elem as? JsonObject ?: return@mapNotNull null)
+        }.orEmpty()
+    }
+
+    /** 拉取指定用户的粉丝列表 */
+    suspend fun fetchUserFolloweds(userId: Long, limit: Int = 80, offset: Int = 0): List<UserProfile> {
+        val root = client.postEapi(
+            apiPath = "/api/user/getfolloweds/$userId",
+            params = mapOf(
+                "userId" to JsonPrimitive(userId),
+                "limit" to JsonPrimitive(limit),
+                "offset" to JsonPrimitive(offset),
+                "time" to JsonPrimitive(-1)
+            )
+        )
+        return root.arr("followeds")?.mapNotNull { elem ->
+            parseSimpleUser(elem as? JsonObject ?: return@mapNotNull null)
+        }.orEmpty()
+    }
+
+    private fun parseSimpleUser(u: JsonObject): UserProfile? {
+        val uid = u.long("userId") ?: return null
+        val vipType = u.int("vipType") ?: 0
+        val isVip = vipType > 0
+        return UserProfile(
+            userId = uid,
+            nickname = u.str("nickname").orEmpty().ifBlank { "网易云用户" },
+            avatarUrl = normalizeHttps(u.str("avatarUrl")).orEmpty(),
+            signature = u.str("signature").orEmpty(),
+            vip = VipInfo(
+                isVip = isVip,
+                vipType = vipType,
+                badgeText = if (isVip) "VIP" else ""
+            ),
+            follows = u.int("follows") ?: 0,
+            followeds = u.int("followeds") ?: 0
+        )
+    }
+
     /** 拉取歌手详情与热门单曲（含多端点兜底） */
     suspend fun fetchArtistDetail(artistId: Long): com.cloudmusic.md3.core.model.ArtistDetail {
         val primaryRoot = runCatching { client.postEapi("/api/v1/artist/$artistId") }.getOrNull()

@@ -477,3 +477,16 @@
 - **三级弹窗统一为纯正 MD3 胶囊风格**：`QualitySelectorSheet`（选择播放音质）改为 2 列圆角胶囊网格（选中项 `primaryContainer` 高亮），`ArtistPickerSheetContent`（选择要查看的歌手）改为带圆形头像的宽松胶囊卡片，与二级菜单视觉完全一致。
 - **修复拖动进度条导致官方网易云直接暂停**：定位到 `FullPlayerScreen` 先调用 `seekTo()` 触发 ExoPlayer 进入缓冲瞬间将 `isPlaying` 置为 `false`，随后 `reportTogetherCommand` 未显式传入 `overridePlaying` 误读为 `false` 从而向服务端发出 `PAUSE` 指令的时序 Bug；现改为在 `seekTo()` 之前抓取 `wasPlaying` 并显式携带 `overridePlaying` 与目标 `progress` 上报。
 - **修复建房等人阶段好友刚入房进度偏差**：房主检测到好友入房（人数 `1 → 2`）时在立即与 1.5 秒后两次广播当前精确进度与播放态，确保好友信令通道就绪后 100% 对齐。
+
+### 15. 我的关注与粉丝列表、评论区丝滑重构与页内二级回复及主页原位返回（CloudMaterial v0.1）
+- **新增「我的关注」与「我的粉丝」列表查看及主页跳转**：
+  - `AccountApi` 新增 `fetchUserFollows()`（`/api/user/getfollows/$userId`）与 `fetchUserFolloweds()`（`/api/user/getfolloweds/$userId`）；
+  - `ProfileScreen` 账户卡片中的「关注」与「粉丝」数字可点击弹出用户列表，点击任意用户直达其个人主页。
+- **修复从评论区进入他人主页返回直接退掉播放页与丢失位置**：
+  - `PlayerViewModel` 记忆评论区滚动位置（`savedScrollIndex` / `savedScrollOffset`）；
+  - `CloudMusicAppRoot` 追踪 `returnToPlayerComments`，从他人主页返回后自动还原播放界面并在原滚动位置直接展开评论区。
+- **评论区二级回复改为页内直接展开 + 回复直接归入二级回复**：
+  - 点击「展开 N 条回复 ⌄」不再跳转独立弹窗，直接在父评论下方就地展开（支持点赞、回复、加载更多、收起）；
+  - 回复他人时不再弹出独立回复条，发送后直接归入对应父评论的二级回复列表并自动展开且递增回复数。
+- **彻底解决评论区滑动发钝不跟手**：
+  - 评论区由 `ModalBottomSheet`（`AnchoredDraggable` 抢占垂直手势）重构为原生树内 `AnimatedVisibility` 圆角浮层，释放 120Hz 原生 `LazyColumn` 滑动与惯性回弹手感。

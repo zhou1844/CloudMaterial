@@ -40,6 +40,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/** 单条父评论的页内展开二级回复状态 */
+data class InlineRepliesState(
+    val isExpanded: Boolean = false,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val nextTime: Long = -1L,
+    val replies: List<CommentItem> = emptyList()
+)
+
 data class CommentSheetState(
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -49,7 +59,11 @@ data class CommentSheetState(
     val cursor: String? = null,
     val hasMore: Boolean = true,
     val comments: List<CommentItem> = emptyList(),
+    val inlineReplies: Map<Long, InlineRepliesState> = emptyMap(),
     val replyTarget: CommentItem? = null,
+    val replyParentCommentId: Long? = null,
+    val savedScrollIndex: Int = 0,
+    val savedScrollOffset: Int = 0,
     val isPosting: Boolean = false,
     val errorMessage: String? = null
 )
@@ -422,6 +436,9 @@ class PlayerViewModel @Inject constructor(
                     cursor = null,
                     hasMore = true,
                     comments = emptyList(),
+                    inlineReplies = emptyMap(),
+                    savedScrollIndex = 0,
+                    savedScrollOffset = 0,
                     errorMessage = null
                 )
             }
@@ -558,8 +575,131 @@ class PlayerViewModel @Inject constructor(
         _floorState.value = FloorRepliesState()
     }
 
-    fun setReplyTarget(comment: CommentItem?) {
-        _commentState.update { it.copy(replyTarget = comment) }
+    /** 记录评论区当前滚动位置（跳转他人主页返回后原位还原） */
+    fun saveCommentsScrollPosition(index: Int, offset: Int) {
+        _commentState.update { it.copy(savedScrollIndex = index, savedScrollOffset = offset) }
+    }
+
+    /** 在当前评论页直接展开 / 收起二级回复 */
+    fun toggleInlineReplies(parent: CommentItem) {
+        val track = playerState.value.currentTrack ?: return
+        val existing = _commentState.value.inlineReplies[parent.commentId]
+        if (existing != null && existing.isExpanded) {
+            _commentState.update { state ->
+                state.copy(inlineReplies = state.inlineReplies + (parent.commentId to existing.copy(isExpanded = false)))
+            }
+            return
+        }
+        if (existing != null && existing.replies.isNotEmpty()) {
+            _commentState.update { state ->
+                state.copy(inlineReplies = state.inlineReplies + (parent.commentId to existing.copy(isExpanded = true)))
+            }
+            return
+        }
+
+        _commentState.update { state ->
+            state.copy(
+                inlineReplies = state.inlineReplies + (
+                    parent.commentId to InlineRepliesState(isExpanded = true, isLoading = true)
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                ncmClient.comment.fetchCommentFloor(track.id, parent.commentId, time = -1L, limit = 20)
+            }.onSuccess { page ->
+                _commentState.update { state ->
+                    val prev = state.inlineReplies[parent.commentId]?.replies.orEmpty()
+                    val existingIds = page.replies.map { it.commentId }.toHashSet()
+                    val merged = page.replies + prev.filterNot { it.commentId in existingIds }
+                    state.copy(
+                        inlineReplies = state.inlineReplies + (
+                            parent.commentId to InlineRepliesState(
+                                isExpanded = true,
+                                isLoading = false,
+                                hasMore = page.hasMore && page.replies.isNotEmpty(),
+                                nextTime = page.nextTime,
+                                replies = merged
+                            )
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                log.w("Inline replies failed: ${err.message}")
+                _commentState.update { state ->
+                    state.copy(
+                        inlineReplies = state.inlineReplies + (
+                            parent.commentId to InlineRepliesState(isExpanded = false, isLoading = false)
+                        )
+                    )
+                }
+                DynamicIslandNotifier.post("加载回复失败", err.message, DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 加载更多页内二级回复 */
+    fun loadMoreInlineReplies(parentCommentId: Long) {
+        val track = playerState.value.currentTrack ?: return
+        val cur = _commentState.value.inlineReplies[parentCommentId] ?: return
+        if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return
+
+        _commentState.update { state ->
+            state.copy(inlineReplies = state.inlineReplies + (parentCommentId to cur.copy(isLoadingMore = true)))
+        }
+        viewModelScope.launch {
+            runCatching {
+                ncmClient.comment.fetchCommentFloor(track.id, parentCommentId, time = cur.nextTime, limit = 20)
+            }.onSuccess { page ->
+                _commentState.update { state ->
+                    val prev = state.inlineReplies[parentCommentId] ?: return@update state
+                    val existingIds = prev.replies.map { it.commentId }.toHashSet()
+                    val fresh = page.replies.filterNot { it.commentId in existingIds }
+                    state.copy(
+                        inlineReplies = state.inlineReplies + (
+                            parentCommentId to prev.copy(
+                                isLoadingMore = false,
+                                hasMore = page.hasMore && fresh.isNotEmpty(),
+                                nextTime = page.nextTime,
+                                replies = prev.replies + fresh
+                            )
+                        )
+                    )
+                }
+            }.onFailure {
+                _commentState.update { state ->
+                    val prev = state.inlineReplies[parentCommentId] ?: return@update state
+                    state.copy(inlineReplies = state.inlineReplies + (parentCommentId to prev.copy(isLoadingMore = false)))
+                }
+            }
+        }
+    }
+
+    /** 点赞页内展开的二级回复 */
+    fun toggleInlineReplyLike(parentCommentId: Long, item: CommentItem) {
+        val track = playerState.value.currentTrack ?: return
+        val targetLike = !item.liked
+        viewModelScope.launch {
+            runCatching { ncmClient.comment.setCommentLiked(track.id, item.commentId, targetLike) }
+                .onSuccess {
+                    _commentState.update { state ->
+                        val prev = state.inlineReplies[parentCommentId] ?: return@update state
+                        val updated = prev.replies.map { r ->
+                            if (r.commentId == item.commentId) {
+                                r.copy(
+                                    liked = targetLike,
+                                    likedCount = (r.likedCount + if (targetLike) 1 else -1).coerceAtLeast(0)
+                                )
+                            } else r
+                        }
+                        state.copy(inlineReplies = state.inlineReplies + (parentCommentId to prev.copy(replies = updated)))
+                    }
+                }
+        }
+    }
+
+    fun setReplyTarget(comment: CommentItem?, parentCommentId: Long? = comment?.commentId) {
+        _commentState.update { it.copy(replyTarget = comment, replyParentCommentId = parentCommentId) }
     }
 
     fun submitComment(text: String) {
@@ -571,6 +711,7 @@ class PlayerViewModel @Inject constructor(
             return
         }
         val replyTarget = _commentState.value.replyTarget
+        val parentId = _commentState.value.replyParentCommentId ?: replyTarget?.commentId
         viewModelScope.launch {
             _commentState.update { it.copy(isPosting = true) }
             runCatching {
@@ -581,13 +722,33 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onSuccess { posted ->
                 _commentState.update { state ->
-                    val updatedList = if (posted != null) listOf(posted) + state.comments else state.comments
-                    state.copy(
-                        isPosting = false,
-                        replyTarget = null,
-                        totalCount = state.totalCount + 1,
-                        comments = updatedList
-                    )
+                    if (replyTarget != null && parentId != null) {
+                        // 回复他人直接归入对应父评论的二级回复列表并自动展开，不新增顶层评论
+                        val prevInline = state.inlineReplies[parentId] ?: InlineRepliesState()
+                        val newReplyList = if (posted != null) listOf(posted) + prevInline.replies else prevInline.replies
+                        val updatedComments = state.comments.map { c ->
+                            if (c.commentId == parentId) c.copy(replyCount = c.replyCount + 1) else c
+                        }
+                        state.copy(
+                            isPosting = false,
+                            replyTarget = null,
+                            replyParentCommentId = null,
+                            totalCount = state.totalCount + 1,
+                            comments = updatedComments,
+                            inlineReplies = state.inlineReplies + (
+                                parentId to prevInline.copy(isExpanded = true, replies = newReplyList)
+                            )
+                        )
+                    } else {
+                        val updatedList = if (posted != null) listOf(posted) + state.comments else state.comments
+                        state.copy(
+                            isPosting = false,
+                            replyTarget = null,
+                            replyParentCommentId = null,
+                            totalCount = state.totalCount + 1,
+                            comments = updatedList
+                        )
+                    }
                 }
                 DynamicIslandNotifier.post(
                     title = if (replyTarget != null) "回复已发表" else "评论发表成功",

@@ -3,13 +3,17 @@ package com.cloudmusic.md3.feature.player
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,8 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -115,6 +119,9 @@ fun FullPlayerScreen(
     onDismiss: () -> Unit,
     onOpenArtist: (Long) -> Unit = {},
     onOpenUserProfile: (Long) -> Unit = {},
+    onOpenUserProfileFromComments: (Long) -> Unit = onOpenUserProfile,
+    initialOpenComments: Boolean = false,
+    onConsumeInitialOpenComments: () -> Unit = {},
     isRoamMode: Boolean = false,
     onFmDislike: (() -> Unit)? = null,
     onFmNext: (() -> Unit)? = null,
@@ -135,8 +142,6 @@ fun FullPlayerScreen(
     val isTogetherRecommending by viewModel.isTogetherRecommending.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
 
-    BackHandler(enabled = !isRoamMode, onBack = onDismiss)
-
     val palette = LocalAlbumPalette.current
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -152,6 +157,16 @@ fun FullPlayerScreen(
     var showQualitySheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showSecondaryMenuSheet by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = !isRoamMode && !showCommentsSheet, onBack = onDismiss)
+    BackHandler(enabled = showCommentsSheet) { showCommentsSheet = false }
+
+    LaunchedEffect(initialOpenComments) {
+        if (initialOpenComments) {
+            showCommentsSheet = true
+            onConsumeInitialOpenComments()
+        }
+    }
     var showEqSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showArtistPicker by remember { mutableStateOf(false) }
@@ -606,55 +621,70 @@ fun FullPlayerScreen(
         }
     }
 
-    // 评论与楼层回复弹窗（防下滑误关）
-    if (showCommentsSheet) {
-        val commentSheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { target -> target != SheetValue.Hidden }
-        )
-        ModalBottomSheet(
-            sheetState = commentSheetState,
-            dragHandle = null,
-            onDismissRequest = {
-                viewModel.closeFloorReplies()
-                showCommentsSheet = false
-            }
-        ) {
-            if (floorState.parentComment != null) {
-                FloorRepliesSheetContent(
-                    state = floorState,
-                    onBack = { viewModel.closeFloorReplies() },
-                    onCloseAll = {
-                        viewModel.closeFloorReplies()
-                        showCommentsSheet = false
-                    },
-                    onLoadMore = { viewModel.loadMoreFloorReplies() },
-                    onLikeReply = { viewModel.toggleFloorReplyLike(it) },
-                    onOpenAuthorProfile = { uid ->
-                        viewModel.closeFloorReplies()
-                        showCommentsSheet = false
-                        onDismiss()
-                        onOpenUserProfile(uid)
-                    },
-                    onSubmitReply = { text ->
-                        viewModel.setReplyTarget(floorState.parentComment)
-                        viewModel.submitComment(text)
-                    }
+    // 评论区原位滑出层（脱离 ModalBottomSheet 手势抢占，120Hz 原生丝滑滑动 + 页内展开二级回复）
+    AnimatedVisibility(
+        visible = showCommentsSheet,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.52f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { showCommentsSheet = false }
                 )
-            } else {
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showCommentsSheet,
+        enter = slideInVertically(
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+            initialOffsetY = { it }
+        ),
+        exit = slideOutVertically(
+            animationSpec = tween(180),
+            targetOffsetY = { it }
+        ),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
                 CommentsSheetContent(
                     state = commentState,
                     onClose = { showCommentsSheet = false },
                     onSortChange = { viewModel.loadComments(it) },
                     onLoadMore = { viewModel.loadMoreComments() },
                     onLikeComment = { viewModel.toggleCommentLike(it) },
-                    onReplyClick = { viewModel.setReplyTarget(it) },
-                    onClearReply = { viewModel.setReplyTarget(null) },
-                    onOpenFloorReplies = { viewModel.openFloorReplies(it) },
+                    onReplyClick = { target, parentId -> viewModel.setReplyTarget(target, parentId) },
+                    onClearReply = { viewModel.setReplyTarget(null, null) },
+                    onToggleInlineReplies = { viewModel.toggleInlineReplies(it) },
+                    onLoadMoreInlineReplies = { viewModel.loadMoreInlineReplies(it) },
+                    onLikeInlineReply = { parentId, reply -> viewModel.toggleInlineReplyLike(parentId, reply) },
+                    onSaveScrollPosition = { idx, offset -> viewModel.saveCommentsScrollPosition(idx, offset) },
                     onOpenAuthorProfile = { uid ->
                         showCommentsSheet = false
-                        onDismiss()
-                        onOpenUserProfile(uid)
+                        onOpenUserProfileFromComments(uid)
                     },
                     onSubmit = { viewModel.submitComment(it) }
                 )

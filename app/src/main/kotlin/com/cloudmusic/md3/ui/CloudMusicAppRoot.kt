@@ -80,6 +80,23 @@ fun CloudMusicAppRoot(
     val motion = LocalMotionConfig.current
 
     var showFullPlayer by remember { mutableStateOf(false) }
+    var returnToPlayerComments by remember { mutableStateOf(false) }
+    var hasVisitedUserDetail by remember { mutableStateOf(false) }
+    var pendingReopenComments by remember { mutableStateOf(false) }
+
+    // 从评论区进入他人主页后，返回时自动恢复播放界面并原位重新打开评论区
+    LaunchedEffect(currentRoute) {
+        if (returnToPlayerComments) {
+            if (currentRoute == ROUTE_USER_DETAIL) {
+                hasVisitedUserDetail = true
+            } else if (hasVisitedUserDetail) {
+                returnToPlayerComments = false
+                hasVisitedUserDetail = false
+                pendingReopenComments = true
+                showFullPlayer = true
+            }
+        }
+    }
 
     fun openPlaylist(playlistId: Long) = navController.navigate("playlist/$playlistId")
     fun openArtist(artistId: Long) = navController.navigate("artist/$artistId")
@@ -180,7 +197,8 @@ fun CloudMusicAppRoot(
                         onOpenCloudDisk = { openPlaylist(-2L) },
                         onOpenDownloads = { navController.navigate(ROUTE_DOWNLOADS) },
                         onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
-                        onOpenDevTools = { navController.navigate(ROUTE_DEVTOOLS) }
+                        onOpenDevTools = { navController.navigate(ROUTE_DEVTOOLS) },
+                        onOpenUserProfile = ::openUser
                     )
                 }
 
@@ -304,7 +322,14 @@ fun CloudMusicAppRoot(
                 FullPlayerScreen(
                     onDismiss = { showFullPlayer = false },
                     onOpenArtist = ::openArtist,
-                    onOpenUserProfile = ::openUser
+                    onOpenUserProfile = ::openUser,
+                    onOpenUserProfileFromComments = { uid ->
+                        returnToPlayerComments = true
+                        showFullPlayer = false
+                        openUser(uid)
+                    },
+                    initialOpenComments = pendingReopenComments,
+                    onConsumeInitialOpenComments = { pendingReopenComments = false }
                 )
             }
 

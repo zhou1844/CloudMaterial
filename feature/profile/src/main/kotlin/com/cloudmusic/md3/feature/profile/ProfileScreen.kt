@@ -81,6 +81,7 @@ fun ProfileScreen(
     onOpenDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenDevTools: () -> Unit,
+    onOpenUserProfile: (Long) -> Unit = {},
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
@@ -88,6 +89,7 @@ fun ProfileScreen(
     val downloadCount by viewModel.downloadCount.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val loginState by viewModel.loginState.collectAsStateWithLifecycle()
+    val followListState by viewModel.followListState.collectAsStateWithLifecycle()
 
     val likedPlaylist = playlists.firstOrNull { it.isLikedPlaylist }
     val otherPlaylists = playlists.filterNot { it.isLikedPlaylist }
@@ -150,6 +152,8 @@ fun ProfileScreen(
                     profile = profile!!,
                     isRefreshing = isRefreshing,
                     onAvatarClick = { showAvatarMenuSheet = true },
+                    onFollowsClick = { viewModel.openFollowsList() },
+                    onFollowedsClick = { viewModel.openFollowedsList() },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -242,6 +246,107 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    // 关注 / 粉丝列表弹窗（点击进入对方主页）
+    if (followListState.isVisible) {
+        ModalBottomSheet(onDismissRequest = { viewModel.closeFollowList() }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "${followListState.title} (${followListState.users.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+                when {
+                    followListState.isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(200.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    followListState.users.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = followListState.errorMessage ?: "暂无数据",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(420.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(followListState.users, key = { it.userId }) { user ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            viewModel.closeFollowList()
+                                            onOpenUserProfile(user.userId)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = user.avatarUrl,
+                                        contentDescription = user.nickname,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = user.nickname,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (user.vip.isVip) {
+                                                Spacer(Modifier.width(6.dp))
+                                                VipBadgePill(text = "VIP")
+                                            }
+                                        }
+                                        if (user.signature.isNotBlank()) {
+                                            Text(
+                                                text = user.signature,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -343,6 +448,8 @@ private fun AccountProfileCard(
     profile: UserProfile,
     isRefreshing: Boolean,
     onAvatarClick: () -> Unit,
+    onFollowsClick: () -> Unit,
+    onFollowedsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     FrostedCard(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp)) {
@@ -392,8 +499,8 @@ private fun AccountProfileCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                StatCell(value = "${profile.follows}", label = "关注")
-                StatCell(value = "${profile.followeds}", label = "粉丝")
+                StatCell(value = "${profile.follows}", label = "关注", onClick = onFollowsClick)
+                StatCell(value = "${profile.followeds}", label = "粉丝", onClick = onFollowedsClick)
                 StatCell(value = "Lv.${profile.level}", label = "等级")
                 StatCell(value = profile.totalListenHoursText, label = profile.listenStatLabel)
             }
@@ -402,8 +509,14 @@ private fun AccountProfileCard(
 }
 
 @Composable
-private fun StatCell(value: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun StatCell(value: String, label: String, onClick: (() -> Unit)? = null) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

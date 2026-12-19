@@ -30,6 +30,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+data class FollowListUiState(
+    val isVisible: Boolean = false,
+    val title: String = "",
+    val isLoading: Boolean = false,
+    val users: List<UserProfile> = emptyList(),
+    val errorMessage: String? = null
+)
+
 data class LoginUiState(
     val showLoginSheet: Boolean = false,
     val qrBitmap: Bitmap? = null,
@@ -62,6 +70,9 @@ class ProfileViewModel @Inject constructor(
 
     private val _loginState = MutableStateFlow(LoginUiState())
     val loginState: StateFlow<LoginUiState> = _loginState.asStateFlow()
+
+    private val _followListState = MutableStateFlow(FollowListUiState())
+    val followListState: StateFlow<FollowListUiState> = _followListState.asStateFlow()
 
     private var qrPollJob: Job? = null
     private var smsTimerJob: Job? = null
@@ -114,6 +125,42 @@ class ProfileViewModel @Inject constructor(
                 DynamicIslandNotifier.post("更换头像失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
             }
         }
+    }
+
+    /** 打开「我的关注」列表弹窗 */
+    fun openFollowsList() {
+        val uid = profile.value?.userId ?: return
+        _followListState.value = FollowListUiState(isVisible = true, title = "我的关注", isLoading = true)
+        viewModelScope.launch {
+            runCatching { ncmClient.account.fetchUserFollows(uid) }
+                .onSuccess { list ->
+                    _followListState.update { it.copy(isLoading = false, users = list) }
+                }
+                .onFailure { err ->
+                    log.w("Fetch follows failed: ${err.message}")
+                    _followListState.update { it.copy(isLoading = false, errorMessage = err.message ?: "加载失败") }
+                }
+        }
+    }
+
+    /** 打开「我的粉丝」列表弹窗 */
+    fun openFollowedsList() {
+        val uid = profile.value?.userId ?: return
+        _followListState.value = FollowListUiState(isVisible = true, title = "我的粉丝", isLoading = true)
+        viewModelScope.launch {
+            runCatching { ncmClient.account.fetchUserFolloweds(uid) }
+                .onSuccess { list ->
+                    _followListState.update { it.copy(isLoading = false, users = list) }
+                }
+                .onFailure { err ->
+                    log.w("Fetch followeds failed: ${err.message}")
+                    _followListState.update { it.copy(isLoading = false, errorMessage = err.message ?: "加载失败") }
+                }
+        }
+    }
+
+    fun closeFollowList() {
+        _followListState.update { it.copy(isVisible = false) }
     }
 
     fun openLoginSheet() {
