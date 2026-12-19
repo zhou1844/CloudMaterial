@@ -460,3 +460,6 @@
 - **一起听列表新增「根据共同喜好推荐（+10 首）」**：
   - `ListenTogetherApi` 新增 `/api/v1/discovery/simiSong` 相似风格推荐接口；
   - `ListenTogetherManager.recommendSharedTracks(10)` 以当前一起听曲目为种子拉取相似风格歌曲（辅以每日推荐与私人 FM 去重补足 10 首），一键加入共同列表并同步给对方。
+- **彻底修复一起听拖动进度条导致双方进度不一致与来回乱跳**：
+  - 拖动进度条上报指令由 `"SEEK"` 修正为网易云官方协议标准小写 `"seek"`（`formerSongId = -1`）；
+  - 实时同步服务端最新 `clientSeq` 并递增（避免本地序号小于官方端导致指令被忽略），本地上报后自记录 `lastAppliedRemoteSeq` 与 `lastCommandWasLocal`，并在 5.5 秒静默窗口内忽略对方尚未刷新完的旧心跳，彻底消除双向震荡。

@@ -64,6 +64,7 @@ class ListenTogetherManager @Inject constructor(
     private var lastRemotePlaying: Boolean? = null
     private var hasCompletedInitialSync: Boolean = false
     private var isRoomHost: Boolean = false
+    private var lastCommandWasLocal: Boolean = false
 
     init {
         // 一起听进行中时，全局拦截外部歌单/搜索/推荐点击播放，直接改为加入一起听共同列表
@@ -351,7 +352,7 @@ class ListenTogetherManager @Inject constructor(
         playSharedTrack(queue[prevIdx])
     }
 
-    /** 上报本地播控操作（PLAY / PAUSE / SEEK / GOTO）给房间对方 */
+    /** 上报本地播控操作（PLAY / PAUSE / seek / GOTO）给房间对方 */
     fun reportLocalCommand(
         commandType: String,
         formerSongId: Long? = null,
@@ -362,21 +363,26 @@ class ListenTogetherManager @Inject constructor(
         val active = _room.value ?: return
         val st = playerController.playerState.value
         val targetId = overrideTrackId ?: st.currentTrack?.id ?: return
-        val fromId = formerSongId ?: st.currentTrack?.id ?: targetId
-        val progressMs = overrideProgressMs ?: st.positionMs
+        val normalizedCmd = if (commandType.equals("SEEK", ignoreCase = true)) "seek" else commandType
+        val fromId = if (normalizedCmd == "seek") -1L else (formerSongId ?: st.currentTrack?.id ?: targetId)
+        val progressMs = (overrideProgressMs ?: st.positionMs).coerceAtLeast(0L)
         val isPlaying = overridePlaying ?: st.isPlaying
+        val nextSeq = ++clientSeq
+        lastAppliedRemoteSeq = nextSeq
+        lastRemotePlaying = isPlaying
         lastLocalActionMs = System.currentTimeMillis()
+        lastCommandWasLocal = true
 
         scope.launch(Dispatchers.IO) {
             runCatching {
                 ncmClient.listenTogether.reportPlayCommand(
                     roomId = active.roomId,
-                    commandType = commandType,
+                    commandType = normalizedCmd,
                     formerSongId = fromId,
                     targetSongId = targetId,
                     progressMs = progressMs,
                     isPlaying = isPlaying,
-                    clientSeq = ++clientSeq
+                    clientSeq = nextSeq
                 )
             }
         }
@@ -392,6 +398,7 @@ class ListenTogetherManager @Inject constructor(
         lastRemotePlaying = null
         hasCompletedInitialSync = false
         isRoomHost = false
+        lastCommandWasLocal = false
     }
 
     private fun startSyncLoop(roomId: String) {
@@ -517,14 +524,25 @@ class ListenTogetherManager @Inject constructor(
         val isInitialSync = !hasCompletedInitialSync
         val remotePlayingChanged = lastRemotePlaying != null && playInfo.isPlaying != lastRemotePlaying
 
-        if (playInfo.clientSeq > 0L && playInfo.clientSeq > lastAppliedRemoteSeq) {
+        // 始终同步推进本地 clientSeq，防止低于服务端序号导致拖动/播控被官方端忽略
+        if (playInfo.clientSeq > clientSeq) {
+            clientSeq = playInfo.clientSeq
+        }
+        if (isNewSeq) {
             lastAppliedRemoteSeq = playInfo.clientSeq
+            lastCommandWasLocal = false
+        }
+
+        // 本地刚执行完拖动/暂停/切歌的 5.5 秒内，忽略对方尚未刷新完的旧心跳，只放行「换歌」或「严格更新的对方指令序号」
+        if (now - lastLocalActionMs < 5_500L && sameSong && !isNewSeq) {
+            return
         }
 
         if (!sameSong && playInfo.songId > 0L) {
             hasCompletedInitialSync = true
             lastRemoteSyncMs = now
             lastRemotePlaying = playInfo.isPlaying
+            lastCommandWasLocal = false
             val queue = _sharedQueue.value
             val inQueueIdx = queue.indexOfFirst { it.id == playInfo.songId }
             val targetProgress = playInfo.progressMs.coerceAtLeast(0L)
@@ -556,26 +574,28 @@ class ListenTogetherManager @Inject constructor(
             return
         }
 
-        // 同一首歌：仅在「首次对齐 / 收到新指令序号 / 远端播放状态实际变化」时同步暂停或播放
+        // 同一首歌：仅在「首次对齐 / 收到新指令序号 / 远端播放状态实际变化」时同步暂停或播放与进度
         if (isInitialSync || isNewSeq || remotePlayingChanged) {
             hasCompletedInitialSync = true
             lastRemotePlaying = playInfo.isPlaying
+            lastCommandWasLocal = false
             if (playInfo.isPlaying != currentState.isPlaying) {
                 lastRemoteSyncMs = now
                 scope.launch { playerController.setPlaying(playInfo.isPlaying) }
             }
-            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 3_000L) {
+            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 2_500L) {
                 lastRemoteSyncMs = now
                 scope.launch { playerController.seekTo(playInfo.progressMs) }
             }
             return
         }
 
-        // 常规漂移校准：需满足 8 秒冷却 + 5 秒无本地操作 + 偏差超过 6 秒，避免双端互相拉扯
-        if (playInfo.progressMs > 0L &&
-            now - lastRemoteSyncMs >= 8_000L &&
-            now - lastLocalActionMs >= 5_000L &&
-            kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 6_000L
+        // 被动漂移校准：仅在非本地主动操作方且满足 10 秒冷却 + 8 秒无本地操作 + 偏差超过 8 秒时轻校准，彻底杜绝双端来回乱跳
+        if (!lastCommandWasLocal &&
+            playInfo.progressMs > 0L &&
+            now - lastRemoteSyncMs >= 10_000L &&
+            now - lastLocalActionMs >= 8_000L &&
+            kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 8_000L
         ) {
             lastRemoteSyncMs = now
             scope.launch { playerController.seekTo(playInfo.progressMs) }

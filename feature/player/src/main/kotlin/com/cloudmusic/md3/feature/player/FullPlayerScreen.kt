@@ -532,7 +532,7 @@ fun FullPlayerScreen(
                     chorusSegments = playerState.chorusSegments,
                     onSeek = {
                         viewModel.playerController.seekTo(it)
-                        viewModel.reportTogetherCommand("SEEK", overrideProgressMs = it)
+                        viewModel.reportTogetherCommand("seek", overrideProgressMs = it)
                     }
                 )
 
