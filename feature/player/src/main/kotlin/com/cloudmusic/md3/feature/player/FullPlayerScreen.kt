@@ -1,7 +1,10 @@
 package com.cloudmusic.md3.feature.player
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -108,8 +111,10 @@ import coil3.request.crossfade
 import com.cloudmusic.md3.core.designsystem.components.AmbientCoverBackground
 import com.cloudmusic.md3.core.designsystem.components.Md3MusicProgressBar
 import com.cloudmusic.md3.core.designsystem.components.QualityBadgePill
+import com.cloudmusic.md3.core.designsystem.components.CreatePlaylistDialog
 import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
 import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
+import com.cloudmusic.md3.core.designsystem.components.ImageCropDialog
 import com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl
 import com.cloudmusic.md3.core.designsystem.theme.LocalAlbumPalette
 import com.cloudmusic.md3.core.model.ChorusSegment
@@ -176,6 +181,7 @@ fun FullPlayerScreen(
     var showArtistPicker by remember { mutableStateOf(false) }
     var showVolumeSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var pendingAddToPlaylistTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
     var showTogetherSheet by remember { mutableStateOf(false) }
 
@@ -633,7 +639,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // 长按红心 / 一起听共同歌单收藏：添加到指定歌单弹窗
+    // 长按红心 / 一起听共同歌单收藏：添加到指定歌单弹窗（支持直接新建歌单并收藏）
     if (showAddToPlaylistSheet || pendingAddToPlaylistTrack != null) {
         val targetTrack = pendingAddToPlaylistTrack
         ModalBottomSheet(onDismissRequest = {
@@ -642,6 +648,10 @@ fun FullPlayerScreen(
         }) {
             AddToPlaylistSheetContent(
                 playlists = userCreatedPlaylists,
+                onCreateNewPlaylist = {
+                    showAddToPlaylistSheet = false
+                    showCreatePlaylistDialog = true
+                },
                 onSelectPlaylist = { playlist ->
                     showAddToPlaylistSheet = false
                     pendingAddToPlaylistTrack = null
@@ -650,6 +660,42 @@ fun FullPlayerScreen(
                     } else {
                         viewModel.addCurrentTrackToPlaylist(playlist)
                     }
+                }
+            )
+        }
+    }
+
+    if (showCreatePlaylistDialog) {
+        val targetForNewPl = pendingAddToPlaylistTrack ?: track
+        var newPlCoverBytes by remember { mutableStateOf<ByteArray?>(null) }
+        var pendingPlCropUri by remember { mutableStateOf<Uri?>(null) }
+        val newPlCoverPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri: Uri? ->
+            if (uri != null) pendingPlCropUri = uri
+        }
+        CreatePlaylistDialog(
+            selectedCoverBytes = newPlCoverBytes,
+            onPickCoverClick = { newPlCoverPicker.launch("image/*") },
+            onDismiss = {
+                showCreatePlaylistDialog = false
+                pendingAddToPlaylistTrack = null
+            },
+            onCreate = { name ->
+                showCreatePlaylistDialog = false
+                pendingAddToPlaylistTrack = null
+                viewModel.createPlaylistAndAddTrack(name, newPlCoverBytes, targetForNewPl)
+            }
+        )
+        pendingPlCropUri?.let { uri ->
+            ImageCropDialog(
+                imageUri = uri,
+                title = "裁剪歌单封面",
+                circularOverlay = false,
+                onDismiss = { pendingPlCropUri = null },
+                onConfirmCropped = { bytes ->
+                    pendingPlCropUri = null
+                    newPlCoverBytes = bytes
                 }
             )
         }

@@ -68,6 +68,7 @@ class ListenTogetherManager @Inject constructor(
     private var lastObservedRemoteSongId: Long = 0L
     private var lastObservedRemoteProgressMs: Long = -1L
     private var lastObservedRemoteAtMs: Long = 0L
+    private var lastAppliedRemoteProgressMs: Long = -1L
 
     init {
         // 一起听进行中时，全局拦截外部歌单/搜索/推荐点击播放，直接改为加入一起听共同列表
@@ -409,6 +410,7 @@ class ListenTogetherManager @Inject constructor(
         lastObservedRemoteSongId = 0L
         lastObservedRemoteProgressMs = -1L
         lastObservedRemoteAtMs = 0L
+        lastAppliedRemoteProgressMs = -1L
     }
 
     private fun startSyncLoop(roomId: String) {
@@ -551,11 +553,17 @@ class ListenTogetherManager @Inject constructor(
         val isInitialSync = !hasCompletedInitialSync
         val remotePlayingChanged = lastRemotePlaying != null && playInfo.isPlaying != lastRemotePlaying
 
-        // 检测对方是否主动拖动了进度条（即便服务端未返回递增 clientSeq，通过对比远端进度跳变 > 4 秒也能精准捕捉）
+        // 检测对方是否主动拖动了进度条：
+        // 必须满足「服务端返回的 progress 与上次观测值确实发生了变化 (>500ms) 且不等于已应用过的静态快照进度」，彻底防止服务端重复返回同一静态进度节点导致反复回溯！
+        val remoteProgressChanged = lastObservedRemoteProgressMs >= 0L &&
+            kotlin.math.abs(playInfo.progressMs - lastObservedRemoteProgressMs) > 500L
+        val isFreshProgressTarget = playInfo.progressMs > 0L &&
+            kotlin.math.abs(playInfo.progressMs - lastAppliedRemoteProgressMs) > 500L
+
         val remoteSeekDetected = if (
             sameSong &&
-            playInfo.progressMs > 0L &&
-            lastObservedRemoteProgressMs >= 0L &&
+            remoteProgressChanged &&
+            isFreshProgressTarget &&
             lastObservedRemoteSongId == (currentState.currentTrack?.id ?: 0L)
         ) {
             val elapsedMs = (now - lastObservedRemoteAtMs).coerceIn(0L, 15_000L)
@@ -635,21 +643,24 @@ class ListenTogetherManager @Inject constructor(
                 lastRemoteSyncMs = now
                 scope.launch { playerController.setPlaying(playInfo.isPlaying) }
             }
-            if (playInfo.progressMs > 0L && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 2_500L) {
+            if (isFreshProgressTarget && kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 2_500L) {
                 lastRemoteSyncMs = now
+                lastAppliedRemoteProgressMs = playInfo.progressMs
                 scope.launch { playerController.seekTo(playInfo.progressMs) }
             }
             return
         }
 
-        // 被动漂移校准：仅在非本地主动操作方且满足 10 秒冷却 + 8 秒无本地操作 + 偏差超过 8 秒时轻校准，彻底杜绝双端来回乱跳
+        // 被动漂移校准：仅在远端进度确实在推进（非静态快照）、非本地主动操作方且满足冷却与 8 秒偏差时轻校准
         if (!lastCommandWasLocal &&
-            playInfo.progressMs > 0L &&
+            remoteProgressChanged &&
+            isFreshProgressTarget &&
             now - lastRemoteSyncMs >= 10_000L &&
             now - lastLocalActionMs >= 8_000L &&
             kotlin.math.abs(playInfo.progressMs - currentState.positionMs) > 8_000L
         ) {
             lastRemoteSyncMs = now
+            lastAppliedRemoteProgressMs = playInfo.progressMs
             scope.launch { playerController.seekTo(playInfo.progressMs) }
         }
     }

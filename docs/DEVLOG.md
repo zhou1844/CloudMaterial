@@ -513,3 +513,11 @@
 - **歌手主页「热门单曲 / 专辑」增加双向丝滑动效**：分段胶囊新增弹性滑行指示块（`animateDpAsState` + `spring`），下方列表接入 `AnimatedContent` 左右滑入滑出过渡动效。
 - **彻底修复播放页大封面与歌词左上角小封面偶发加载空白**：大封面与歌词小封面统一共享同一 `ImageRequest` 与 `memoryCacheKey`（切换封面/歌词 0ms 直接复用内存位图不再取消重下），且当 `?param=800y800` 异常时自动回退原图 URL。
 - **修复「黑胶 VIP」徽章换行挤压与他人主页点进歌单误跳回评论区**：`VipBadgePill` 增加 `maxLines = 1, softWrap = false`，他人主页昵称增加 `weight(1f, fill = false)` 省略防挤压；`CloudMusicAppRoot` 仅在真正返回至 `returnOriginRoute` 时才恢复播放页与评论区，在他人主页继续点进歌单不再误触回弹。
+
+### 19. 全局粗体字体系、创建歌单（含自定义裁剪封面）、长按红心同步点亮与一起听防静态进度回溯（CloudMaterial v0.1）
+- **长按红心收藏到「我喜欢的音乐」同步点亮红心**：`PlayerViewModel.addTrackToPlaylist()` 命中喜欢歌单时立刻写入本地 `accountDao` 并调用 `playerController.updateTrackLikedLocally(track.id, true)`，播放页红心即时变红。
+- **支持在「我的」与播放页长按红心弹窗创建新歌单（自定义名称 + 裁剪封面）**：
+  - `AccountApi.createPlaylist()` 接入 `/api/playlist/create` 并支持建单后自动上传自定义裁剪封面；
+  - 新增共享组件 `CreatePlaylistDialog`（集成正方形封面交互裁剪），在「我的 → 我的歌单」右侧提供 `+ 新建歌单` 入口，并在播放页长按红心「添加到歌单」顶部提供 `+ 新建歌单并收藏` 胶囊入口。
+- **全局升级为舒适粗体字体系**：`CloudMusicTypography` 统一提升至 `ExtraBold / Bold / SemiBold` 字重，全应用观感更饱满清晰。
+- **彻底修复一起听对方拖动进度后仍不断回溯到某静态节点**：`ListenTogetherManager` 记录 `lastAppliedRemoteProgressMs` 并校验 `remoteProgressChanged`（仅当服务端返回的进度确实发生变化且非已应用过的静态快照时才触发对齐），彻底杜绝静态快照反复回滚。

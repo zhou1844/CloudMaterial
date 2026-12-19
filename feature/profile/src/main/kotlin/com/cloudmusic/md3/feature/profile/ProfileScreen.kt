@@ -69,6 +69,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.cloudmusic.md3.core.designsystem.components.FrostedCard
+import com.cloudmusic.md3.core.designsystem.components.CreatePlaylistDialog
 import com.cloudmusic.md3.core.designsystem.components.ImageCropDialog
 import com.cloudmusic.md3.core.designsystem.components.SectionHeader
 import com.cloudmusic.md3.core.designsystem.components.TrackRowItem
@@ -101,6 +102,7 @@ fun ProfileScreen(
     val otherPlaylists = playlists.filterNot { it.isLikedPlaylist }
     var showAvatarMenuSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var pendingCropAvatarUri by remember { mutableStateOf<Uri?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(
@@ -225,10 +227,15 @@ fun ProfileScreen(
             }
         }
 
-        if (otherPlaylists.isNotEmpty()) {
+        if (profile != null) {
             item {
                 Spacer(Modifier.height(10.dp))
-                SectionHeader(title = "我的歌单", subtitle = "创建与收藏共 ${otherPlaylists.size} 个")
+                SectionHeader(
+                    title = "我的歌单",
+                    subtitle = "创建与收藏共 ${otherPlaylists.size} 个",
+                    actionText = "+ 新建歌单",
+                    onActionClick = { showCreatePlaylistDialog = true }
+                )
             }
             items(otherPlaylists, key = { it.id }) { pl ->
                 Row(
@@ -259,6 +266,37 @@ fun ProfileScreen(
                 }
             }
         }
+        }
+    }
+
+    if (showCreatePlaylistDialog) {
+        var newPlCoverBytes by remember { mutableStateOf<ByteArray?>(null) }
+        var pendingPlCropUri by remember { mutableStateOf<Uri?>(null) }
+        val newPlCoverPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri: Uri? ->
+            if (uri != null) pendingPlCropUri = uri
+        }
+        CreatePlaylistDialog(
+            selectedCoverBytes = newPlCoverBytes,
+            onPickCoverClick = { newPlCoverPicker.launch("image/*") },
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { name ->
+                showCreatePlaylistDialog = false
+                viewModel.createPlaylist(name, newPlCoverBytes)
+            }
+        )
+        pendingPlCropUri?.let { uri ->
+            ImageCropDialog(
+                imageUri = uri,
+                title = "裁剪歌单封面",
+                circularOverlay = false,
+                onDismiss = { pendingPlCropUri = null },
+                onConfirmCropped = { bytes ->
+                    pendingPlCropUri = null
+                    newPlCoverBytes = bytes
+                }
+            )
         }
     }
 

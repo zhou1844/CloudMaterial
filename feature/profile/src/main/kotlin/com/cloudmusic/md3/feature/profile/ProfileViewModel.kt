@@ -105,6 +105,36 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    /** 创建新歌单（支持可选自定义封面）并刷新账户歌单列表 */
+    fun createPlaylist(name: String, coverJpegBytes: ByteArray?) {
+        if (!ncmClient.isLoggedIn) {
+            DynamicIslandNotifier.post("请先登录账号", "登录后可创建歌单", DynamicPillType.ERROR)
+            return
+        }
+        viewModelScope.launch {
+            DynamicIslandNotifier.post(
+                title = "正在创建歌单",
+                subtitle = name,
+                type = DynamicPillType.UPLOAD_START,
+                durationMs = 2400L
+            )
+            runCatching {
+                ncmClient.account.createPlaylist(name, coverJpegBytes)
+            }.onSuccess { created ->
+                DynamicIslandNotifier.post(
+                    title = "歌单创建成功",
+                    subtitle = created.name,
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2400L
+                )
+                refreshAccount()
+            }.onFailure { err ->
+                log.e("Create playlist failed", err)
+                DynamicIslandNotifier.post("创建歌单失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
     /** 保存高清用户头像至系统相册 */
     fun saveUserAvatar() {
         val user = profile.value ?: return

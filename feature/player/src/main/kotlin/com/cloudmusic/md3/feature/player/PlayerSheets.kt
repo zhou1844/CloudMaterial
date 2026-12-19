@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -1292,12 +1293,13 @@ internal fun QueueSheetContent(
 @Composable
 internal fun AddToPlaylistSheetContent(
     playlists: List<com.cloudmusic.md3.core.model.PlaylistSummary>,
+    onCreateNewPlaylist: () -> Unit = {},
     onSelectPlaylist: (com.cloudmusic.md3.core.model.PlaylistSummary) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.62f)
+            .fillMaxHeight(0.66f)
             .padding(horizontal = 16.dp)
             .padding(bottom = 24.dp)
     ) {
@@ -1307,6 +1309,32 @@ internal fun AddToPlaylistSheetContent(
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
         )
+        // 新建歌单胶囊入口
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .clickable(onClick = onCreateNewPlaylist)
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "新建歌单",
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "新建歌单并收藏",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+        Spacer(Modifier.height(10.dp))
         if (playlists.isEmpty()) {
             Box(
                 modifier = Modifier

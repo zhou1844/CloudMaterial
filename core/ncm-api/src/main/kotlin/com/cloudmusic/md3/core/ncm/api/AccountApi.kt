@@ -298,6 +298,36 @@ class AccountApi(private val client: NcmHttpClient) {
         }
     }
 
+    /** 创建新歌单（可选同时上传裁剪后的自定义歌单封面） */
+    suspend fun createPlaylist(name: String, coverJpegBytes: ByteArray? = null): PlaylistSummary {
+        val root = client.postEapi(
+            apiPath = "/api/playlist/create",
+            params = mapOf(
+                "name" to JsonPrimitive(name),
+                "privacy" to JsonPrimitive("0"),
+                "type" to JsonPrimitive("NORMAL")
+            )
+        )
+        val plObj = root.obj("playlist")
+        val playlistId = plObj?.long("id") ?: root.long("id")
+            ?: throw NcmException.DecodeError("创建歌单失败：未返回歌单 ID")
+        var coverUrl = normalizeHttps(plObj?.str("coverImgUrl")).orEmpty()
+        if (coverJpegBytes != null && coverJpegBytes.isNotEmpty()) {
+            val uploaded = runCatching { updatePlaylistCover(playlistId, coverJpegBytes) }.getOrNull()
+            if (!uploaded.isNullOrBlank()) coverUrl = uploaded
+        }
+        return PlaylistSummary(
+            id = playlistId,
+            name = plObj?.str("name") ?: name,
+            coverUrl = coverUrl,
+            trackCount = plObj?.int("trackCount") ?: 0,
+            creatorName = plObj?.obj("creator")?.str("nickname").orEmpty(),
+            creatorId = plObj?.long("userId") ?: plObj?.obj("creator")?.long("userId") ?: 0L,
+            isSubscribed = false,
+            isLikedPlaylist = false
+        )
+    }
+
     /** 拉取账户喜欢歌曲 ID 集合 */
     suspend fun fetchLikedTrackIds(userId: Long): Set<Long> {
         val root = client.postEapi(

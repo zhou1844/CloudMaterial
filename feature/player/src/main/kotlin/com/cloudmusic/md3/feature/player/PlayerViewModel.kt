@@ -260,24 +260,81 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 将任意指定曲目收藏到指定自建歌单 */
+    /** 将任意指定曲目收藏到指定自建歌单（若为我喜欢的音乐，同步点亮播放页红心） */
     fun addTrackToPlaylist(playlist: PlaylistSummary, track: Track) {
         if (!ncmClient.isLoggedIn) {
             DynamicIslandNotifier.post("请先登录账号", "登录后可收藏歌曲到歌单", DynamicPillType.ERROR)
             return
         }
+        val isLikedPl = playlist.isLikedPlaylist || playlist.name.endsWith("喜欢的音乐")
+        val user = currentProfile.value
+        if (isLikedPl) {
+            playerController.updateTrackLikedLocally(track.id, true)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 ncmClient.account.addTrackToPlaylist(playlist.id, track.id)
+                if (isLikedPl && user != null) {
+                    accountDao.insertLikedTrackIds(listOf(LikedTrackIdEntity(user.userId, track.id)))
+                }
             }.onSuccess {
                 DynamicIslandNotifier.post(
-                    title = "已添加到歌单",
+                    title = if (isLikedPl) "已添加到我喜欢的音乐" else "已添加到歌单",
                     subtitle = "${playlist.name} · ${track.name}",
                     type = DynamicPillType.SUCCESS,
                     durationMs = 2400L
                 )
             }.onFailure { err ->
                 DynamicIslandNotifier.post("添加到歌单失败", err.message ?: "请重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 新建歌单（含可选自定义封面）并自动将指定歌曲收藏进去 */
+    fun createPlaylistAndAddTrack(name: String, coverJpegBytes: ByteArray?, track: Track?) {
+        if (!ncmClient.isLoggedIn) {
+            DynamicIslandNotifier.post("请先登录账号", "登录后可创建歌单", DynamicPillType.ERROR)
+            return
+        }
+        val user = currentProfile.value
+        viewModelScope.launch(Dispatchers.IO) {
+            DynamicIslandNotifier.post(
+                title = "正在创建歌单",
+                subtitle = name,
+                type = DynamicPillType.UPLOAD_START,
+                durationMs = 2400L
+            )
+            runCatching {
+                val created = ncmClient.account.createPlaylist(name, coverJpegBytes)
+                if (track != null) {
+                    ncmClient.account.addTrackToPlaylist(created.id, track.id)
+                }
+                if (user != null) {
+                    accountDao.insertPlaylists(
+                        listOf(
+                            com.cloudmusic.md3.core.database.entity.UserPlaylistEntity.fromDomain(
+                                ownerUid = user.userId,
+                                summary = created.copy(
+                                    creatorId = user.userId,
+                                    creatorName = user.nickname,
+                                    trackCount = if (track != null) 1 else 0
+                                ),
+                                order = 1
+                            )
+                        )
+                    )
+                }
+                created
+            }.onSuccess { created ->
+                DynamicIslandNotifier.post(
+                    title = if (track != null) "已创建歌单并收藏" else "歌单创建成功",
+                    subtitle = if (track != null) "${created.name} · ${track.name}" else created.name,
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2400L
+                )
+            }.onFailure { err ->
+                log.e("Create playlist and add track failed", err)
+                DynamicIslandNotifier.post("创建歌单失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
             }
         }
     }
@@ -333,28 +390,10 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 将当前播放歌曲添加到指定自建歌单 */
+    /** 将当前播放歌曲添加到指定自建歌单（若为我喜欢的音乐，同步点亮播放页红心） */
     fun addCurrentTrackToPlaylist(playlist: PlaylistSummary) {
         val track = playerState.value.currentTrack ?: return
-        if (!ncmClient.isLoggedIn) {
-            DynamicIslandNotifier.post("请先登录账号", "登录后可收藏歌曲到歌单", DynamicPillType.ERROR)
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                ncmClient.account.addTrackToPlaylist(playlist.id, track.id)
-            }.onSuccess {
-                DynamicIslandNotifier.post(
-                    title = "已添加到歌单",
-                    subtitle = "${playlist.name} · ${track.name}",
-                    type = DynamicPillType.SUCCESS,
-                    durationMs = 2400L
-                )
-            }.onFailure { err ->
-                log.e("Add track to playlist failed", err)
-                DynamicIslandNotifier.post("添加到歌单失败", err.message ?: "请重试", DynamicPillType.ERROR)
-            }
-        }
+        addTrackToPlaylist(playlist, track)
     }
 
     fun selectQuality(quality: AudioQuality) {
