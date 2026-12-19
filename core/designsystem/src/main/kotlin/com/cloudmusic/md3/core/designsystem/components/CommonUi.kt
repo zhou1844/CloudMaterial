@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -384,4 +387,29 @@ fun PlaylistLocalSearchBar(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
     )
+}
+
+/** 歌单封面左上角半透明公开/私密小图标角标 */
+@Composable
+fun PlaylistPrivacyBadge(
+    isPrivate: Boolean,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val badgeSize = if (compact) 18.dp else 24.dp
+    val iconSize = if (compact) 11.dp else 14.dp
+    Box(
+        modifier = modifier
+            .size(badgeSize)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.46f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (isPrivate) Icons.Rounded.Lock else Icons.Rounded.Public,
+            contentDescription = if (isPrivate) "私密歌单" else "公开歌单",
+            tint = Color.White.copy(alpha = 0.92f),
+            modifier = Modifier.size(iconSize)
+        )
+    }
 }

@@ -30,7 +30,7 @@ import javax.inject.Singleton
         CustomEqPresetEntity::class,
         DownloadRecordEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class CloudMusicDatabase : RoomDatabase() {

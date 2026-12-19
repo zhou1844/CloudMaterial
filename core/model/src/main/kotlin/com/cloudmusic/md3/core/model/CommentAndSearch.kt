@@ -4,7 +4,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class CommentSortType(val apiValue: Int, val label: String) {
-    RECOMMEND(1, "推荐"),
     HOT(2, "最热"),
     LATEST(3, "最新")
 }

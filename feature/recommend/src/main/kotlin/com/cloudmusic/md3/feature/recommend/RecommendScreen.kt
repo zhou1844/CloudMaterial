@@ -413,6 +413,7 @@ fun PlaylistDetailScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showFilterBar by remember { mutableStateOf(false) }
     var showPrivacySheet by remember { mutableStateOf(false) }
+    var showDeletePlaylistDialog by remember { mutableStateOf(false) }
     var showCloudUploadSheet by remember { mutableStateOf(false) }
     var showCoverMenuSheet by remember { mutableStateOf(false) }
     var pendingCropCoverUri by remember { mutableStateOf<Uri?>(null) }
@@ -563,15 +564,22 @@ fun PlaylistDetailScreen(
                                 tint = if (showSearchBar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
                             )
                         }
-                        // 自建非喜欢歌单：支持设置公开/隐私权限
+                        // 自建非喜欢歌单：支持设置公开/私密权限与删除歌单
                         val summary = state.detail?.summary
                         val isLikedMusicPl = summary?.isLikedPlaylist == true || summary?.name?.endsWith("喜欢的音乐") == true
                         if (state.isOwnerPlaylist && playlistId > 0L && !isLikedMusicPl) {
                             IconButton(onClick = { showPrivacySheet = true }) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Lock,
-                                    contentDescription = "设置歌单公开或隐私",
+                                    imageVector = if (summary?.isPrivate == true) Icons.Rounded.Lock else Icons.Rounded.Public,
+                                    contentDescription = "设置歌单公开或私密",
                                     tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            IconButton(onClick = { showDeletePlaylistDialog = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除歌单",
+                                    tint = MaterialTheme.colorScheme.error
                                 )
                             }
                         }
@@ -663,6 +671,14 @@ fun PlaylistDetailScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.matchParentSize()
                             )
+                            if (playlistId > 0L) {
+                                com.cloudmusic.md3.core.designsystem.components.PlaylistPrivacyBadge(
+                                    isPrivate = detail.summary.isPrivate,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(6.dp)
+                                )
+                            }
                             if (canEditCover) {
                                 Box(
                                     modifier = Modifier
@@ -1026,11 +1042,35 @@ fun PlaylistDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text("设为隐私", style = MaterialTheme.typography.titleSmall)
+                        Text("设为私密", style = MaterialTheme.typography.titleSmall)
                     }
                 }
             }
         }
+    }
+
+    if (showDeletePlaylistDialog) {
+        val plName = state.detail?.summary?.name ?: "该歌单"
+        AlertDialog(
+            onDismissRequest = { showDeletePlaylistDialog = false },
+            title = { Text("删除歌单") },
+            text = { Text("确定要永久删除歌单「$plName」吗？此操作无法撤销。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeletePlaylistDialog = false
+                        viewModel.deleteCurrentPlaylist(onDeleted = onBack)
+                    }
+                ) {
+                    Text("确认删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeletePlaylistDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 
     // 外部列表三个点（⋮）完整歌曲菜单（纯正 MD3 胶囊风格，与播放页二级菜单统一）

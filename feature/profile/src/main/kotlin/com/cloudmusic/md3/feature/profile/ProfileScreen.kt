@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -103,6 +105,7 @@ fun ProfileScreen(
     var showAvatarMenuSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var pendingDeletePlaylist by remember { mutableStateOf<com.cloudmusic.md3.core.model.PlaylistSummary?>(null) }
     var pendingCropAvatarUri by remember { mutableStateOf<Uri?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(
@@ -245,15 +248,26 @@ fun ProfileScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AsyncImage(
-                        model = pl.coverUrl,
-                        contentDescription = pl.name,
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
                             .size(54.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
+                    ) {
+                        AsyncImage(
+                            model = pl.coverUrl,
+                            contentDescription = pl.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        com.cloudmusic.md3.core.designsystem.components.PlaylistPrivacyBadge(
+                            isPrivate = pl.isPrivate,
+                            compact = true,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(3.dp)
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -263,10 +277,49 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (!pl.isLikedPlaylist) {
+                        IconButton(onClick = { pendingDeletePlaylist = pl }) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = if (!pl.isSubscribed && pl.creatorId == profile?.userId) "删除歌单" else "取消收藏",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
         }
+    }
+
+    pendingDeletePlaylist?.let { target ->
+        val isOwn = !target.isSubscribed && target.creatorId == profile?.userId
+        AlertDialog(
+            onDismissRequest = { pendingDeletePlaylist = null },
+            title = { Text(if (isOwn) "删除歌单" else "取消收藏歌单") },
+            text = {
+                Text(
+                    if (isOwn) "确定要永久删除歌单「${target.name}」吗？此操作无法撤销。"
+                    else "确定要取消收藏歌单「${target.name}」吗？"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeletePlaylist = null
+                        viewModel.deletePlaylist(target)
+                    }
+                ) {
+                    Text(if (isOwn) "确认删除" else "确认取消", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePlaylist = null }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 
     if (showCreatePlaylistDialog) {

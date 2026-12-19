@@ -60,6 +60,7 @@ data class LoginUiState(
 class ProfileViewModel @Inject constructor(
     private val ncmClient: NcmClient,
     private val accountRepo: AccountRepository,
+    private val accountDao: com.cloudmusic.md3.core.database.dao.AccountDao,
     private val downloadManager: MediaDownloadManager,
     val playerController: PlayerController
 ) : ViewModel() {
@@ -131,6 +132,37 @@ class ProfileViewModel @Inject constructor(
             }.onFailure { err ->
                 log.e("Create playlist failed", err)
                 DynamicIslandNotifier.post("创建歌单失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    /** 删除自建歌单或取消收藏他人歌单 */
+    fun deletePlaylist(playlist: PlaylistSummary) {
+        if (!ncmClient.isLoggedIn || playlist.id <= 0L || playlist.isLikedPlaylist) return
+        val isOwn = !playlist.isSubscribed && playlist.creatorId == profile.value?.userId
+        viewModelScope.launch {
+            runCatching {
+                if (isOwn) {
+                    ncmClient.account.deletePlaylist(playlist.id)
+                } else {
+                    ncmClient.account.unsubscribePlaylist(playlist.id)
+                }
+                accountDao.deletePlaylistById(playlist.id)
+            }.onSuccess {
+                DynamicIslandNotifier.post(
+                    title = if (isOwn) "已删除歌单" else "已取消收藏歌单",
+                    subtitle = playlist.name,
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2200L
+                )
+                refreshAccount()
+            }.onFailure { err ->
+                log.e("Delete playlist failed", err)
+                DynamicIslandNotifier.post(
+                    title = if (isOwn) "删除歌单失败" else "取消收藏失败",
+                    subtitle = err.message ?: "请稍后重试",
+                    type = DynamicPillType.ERROR
+                )
             }
         }
     }

@@ -83,7 +83,8 @@ data class UserPlaylistEntity(
     val description: String?,
     val isSubscribed: Boolean,
     val isLikedPlaylist: Boolean,
-    val sortOrder: Int
+    val sortOrder: Int,
+    val privacy: Int = 0
 ) {
     fun toDomain(): PlaylistSummary = PlaylistSummary(
         id = playlistId,
@@ -95,7 +96,8 @@ data class UserPlaylistEntity(
         creatorId = creatorId,
         description = description,
         isSubscribed = isSubscribed,
-        isLikedPlaylist = isLikedPlaylist
+        isLikedPlaylist = isLikedPlaylist,
+        privacy = privacy
     )
 
     companion object {
@@ -112,7 +114,8 @@ data class UserPlaylistEntity(
                 description = summary.description,
                 isSubscribed = summary.isSubscribed,
                 isLikedPlaylist = summary.isLikedPlaylist,
-                sortOrder = order
+                sortOrder = order,
+                privacy = summary.privacy
             )
     }
 }

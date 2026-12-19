@@ -328,7 +328,8 @@ class AccountApi(private val client: NcmHttpClient) {
             creatorName = plObj?.obj("creator")?.str("nickname").orEmpty(),
             creatorId = plObj?.long("userId") ?: plObj?.obj("creator")?.long("userId") ?: 0L,
             isSubscribed = false,
-            isLikedPlaylist = false
+            isLikedPlaylist = false,
+            privacy = plObj?.int("privacy") ?: if (isPrivate) 10 else 0
         )
     }
 
@@ -341,6 +342,27 @@ class AccountApi(private val client: NcmHttpClient) {
                 "privacy" to JsonPrimitive(if (isPrivate) 10 else 0)
             )
         )
+    }
+
+    /** 删除用户自建歌单 */
+    suspend fun deletePlaylist(playlistId: Long) {
+        client.postEapi(
+            apiPath = "/api/playlist/remove",
+            params = mapOf("ids" to JsonPrimitive("[$playlistId]"))
+        )
+        log.i("Deleted playlist pid=$playlistId")
+    }
+
+    /** 取消收藏他人歌单 */
+    suspend fun unsubscribePlaylist(playlistId: Long) {
+        client.postEapi(
+            apiPath = "/api/playlist/subscribe",
+            params = mapOf(
+                "id" to JsonPrimitive(playlistId),
+                "t" to JsonPrimitive(2)
+            )
+        )
+        log.i("Unsubscribed playlist pid=$playlistId")
     }
 
     /** 拉取账户喜欢歌曲 ID 集合 */

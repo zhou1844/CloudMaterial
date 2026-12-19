@@ -103,7 +103,8 @@ internal object JsonParsers {
             creatorId = creatorId,
             description = obj.str("description"),
             isSubscribed = obj.bool("subscribed") ?: false,
-            isLikedPlaylist = isLiked
+            isLikedPlaylist = isLiked,
+            privacy = obj.int("privacy") ?: 0
         )
     }
 

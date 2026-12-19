@@ -13,8 +13,11 @@ data class PlaylistSummary(
     val creatorId: Long = 0L,
     val description: String? = null,
     val isSubscribed: Boolean = false,
-    val isLikedPlaylist: Boolean = false
-)
+    val isLikedPlaylist: Boolean = false,
+    val privacy: Int = 0
+) {
+    val isPrivate: Boolean get() = privacy == 10
+}
 
 @Serializable
 data class PlaylistDetail(

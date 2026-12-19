@@ -33,6 +33,12 @@ interface AccountDao {
     @Query("DELETE FROM user_playlists WHERE ownerUserId = :userId")
     suspend fun deletePlaylistsForUser(userId: Long)
 
+    @Query("DELETE FROM user_playlists WHERE playlistId = :playlistId")
+    suspend fun deletePlaylistById(playlistId: Long)
+
+    @Query("UPDATE user_playlists SET privacy = :privacy WHERE playlistId = :playlistId")
+    suspend fun updatePlaylistPrivacy(playlistId: Long, privacy: Int)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylists(playlists: List<UserPlaylistEntity>)
 

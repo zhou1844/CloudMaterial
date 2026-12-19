@@ -643,12 +643,20 @@ class PlaylistDetailViewModel @Inject constructor(
     fun updatePlaylistPrivacy(isPrivate: Boolean) {
         val pid = _uiState.value.detail?.summary?.id ?: 0L
         if (pid <= 0L || !_uiState.value.isOwnerPlaylist) return
+        val privacyCode = if (isPrivate) 10 else 0
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 ncmClient.account.updatePlaylistPrivacy(pid, isPrivate)
+                accountDao.updatePlaylistPrivacy(pid, privacyCode)
             }.onSuccess {
+                _uiState.update { state ->
+                    val updated = state.detail?.let { d ->
+                        d.copy(summary = d.summary.copy(privacy = privacyCode))
+                    }
+                    state.copy(detail = updated)
+                }
                 DynamicIslandNotifier.post(
-                    title = if (isPrivate) "已设为隐私歌单" else "已设为公开歌单",
+                    title = if (isPrivate) "已设为私密歌单" else "已设为公开歌单",
                     subtitle = _uiState.value.detail?.summary?.name,
                     type = DynamicPillType.SUCCESS,
                     durationMs = 2400L
@@ -660,6 +668,41 @@ class PlaylistDetailViewModel @Inject constructor(
                     subtitle = err.message ?: "网易云可能限制该歌单更改权限",
                     type = DynamicPillType.ERROR,
                     durationMs = 3000L
+                )
+            }
+        }
+    }
+
+    /** 删除自建歌单或取消收藏他人歌单 */
+    fun deleteCurrentPlaylist(onDeleted: () -> Unit) {
+        val summary = _uiState.value.detail?.summary ?: return
+        if (summary.id <= 0L || summary.isLikedPlaylist) return
+        val isOwner = _uiState.value.isOwnerPlaylist
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    if (isOwner) {
+                        ncmClient.account.deletePlaylist(summary.id)
+                    } else {
+                        ncmClient.account.unsubscribePlaylist(summary.id)
+                    }
+                    accountDao.deletePlaylistById(summary.id)
+                }
+            }.onSuccess {
+                DynamicIslandNotifier.post(
+                    title = if (isOwner) "已删除歌单" else "已取消收藏歌单",
+                    subtitle = summary.name,
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2200L
+                )
+                onDeleted()
+            }.onFailure { err ->
+                log.e("Delete playlist failed", err)
+                DynamicIslandNotifier.post(
+                    title = if (isOwner) "删除歌单失败" else "取消收藏失败",
+                    subtitle = err.message ?: "请稍后重试",
+                    type = DynamicPillType.ERROR,
+                    durationMs = 2800L
                 )
             }
         }

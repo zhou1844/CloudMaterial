@@ -527,3 +527,14 @@
 - **新建与已有自建歌单支持设置「公开 / 隐私」**：
   - `CreatePlaylistDialog` 新增「公开歌单 / 隐私歌单」MD3 胶囊开关（`/api/playlist/create` 传入 `privacy = 10/0`）；
   - `AccountApi.updatePlaylistPrivacy()` 接入 `/api/playlist/update/privacy`，自建歌单详情页右上角新增隐私锁图标，支持一键切换公开或隐私歌单。
+
+
+### 21. 评论区精简排序、歌单删除与公开/私密封面角标、项目 README 与展示图（CloudMaterial v0.1）
+- **删掉评论区「推荐」栏**：`CommentSortType` 移除 `RECOMMEND`，评论区仅保留「最热 / 最新」排序切换，默认最热。
+- **支持删除歌单与取消收藏**：
+  - `AccountApi` 新增 `deletePlaylist()`（`/api/playlist/remove`）与 `unsubscribePlaylist()`（`/api/playlist/subscribe` `t=2`），`AccountDao` 新增 `deletePlaylistById()` 与 `updatePlaylistPrivacy()`；
+  - 「我的」歌单列表与自建歌单详情页右上角新增删除入口，点击弹出确认对话框（保护「我喜欢的音乐」不可删除），删除后即时同步本地列表与详情返回。
+- **歌单封面左上角半透明公开/私密小图标**：
+  - `PlaylistSummary` 与 `UserPlaylistEntity`（Room v4）新增 `privacy` 字段（`privacy == 10` 为私密），`JsonParsers` 解析同步；
+  - 新增 `PlaylistPrivacyBadge` 通用角标组件，在「我的」歌单列表封面与歌单详情页封面左上角以半透明小圆标清晰展示私密（锁）或公开（地球）状态，切换权限后即时刷新。
+- **完善 GitHub README 与仓库信息**：新增 `README.md` 与 `docs/screenshots/` 展示图（推荐、搜索、漫游、评论区、一起听），致谢 `missuo/kumone`，并更新 GitHub 仓库简介为「一款MD3风格的现代化网易云第三方客户端」。
