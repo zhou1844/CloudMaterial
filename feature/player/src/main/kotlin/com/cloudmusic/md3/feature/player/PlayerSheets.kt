@@ -89,38 +89,83 @@ import com.cloudmusic.md3.core.model.CommentSortType
 import com.cloudmusic.md3.core.model.EqPreset
 import com.cloudmusic.md3.core.model.Track
 
+/** 音质选择弹窗（纯正 MD3 胶囊网格风格，与二级菜单视觉统一） */
 @Composable
 internal fun QualitySelectorSheet(
     selected: AudioQuality,
     onSelect: (AudioQuality) -> Unit
 ) {
+    val entries = remember { AudioQuality.entries.reversed() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("选择播放音质", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "切换后将在当前播放进度无缝生效",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(12.dp))
-        AudioQuality.entries.reversed().forEach { quality ->
-            val isSelected = quality == selected
-            ListItem(
-                headlineContent = { Text(quality.label, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
-                supportingContent = { Text("标识：${quality.shortBadge}") },
-                trailingContent = {
-                    if (isSelected) {
-                        Icon(Icons.Rounded.Check, contentDescription = "已选", tint = MaterialTheme.colorScheme.primary)
-                    }
-                },
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onSelect(quality) }
+        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+            Text(
+                text = "选择播放音质",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
             )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "切换后在当前进度无缝生效",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        entries.chunked(2).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowItems.forEach { quality ->
+                    val isSelected = quality == selected
+                    val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                    val fg = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(bg)
+                            .clickable { onSelect(quality) }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = quality.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "已选",
+                                tint = fg,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Text(
+                                text = quality.shortBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (rowItems.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
         }
     }
 }
@@ -1015,6 +1060,7 @@ internal fun AudioEffectsSheetContent(
     }
 }
 
+/** 多歌手选择弹窗（纯正 MD3 胶囊风格，与二级菜单视觉统一） */
 @Composable
 internal fun ArtistPickerSheetContent(
     artists: List<com.cloudmusic.md3.core.model.ArtistRef>,
@@ -1024,50 +1070,66 @@ internal fun ArtistPickerSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 28.dp)
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = "选择要查看的歌手",
             style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
         )
         artists.forEach { artist ->
             val avatar = artist.avatarUrl?.takeIf { it.isNotBlank() } ?: resolvedAvatars[artist.id]
-            ListItem(
-                leadingContent = {
-                    if (!avatar.isNullOrBlank()) {
-                        AsyncImage(
-                            model = avatar,
-                            contentDescription = artist.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                },
-                headlineContent = { Text(artist.name, style = MaterialTheme.typography.titleMedium) },
-                supportingContent = { Text("进入歌手主页查看热门单曲与专辑") },
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .clickable { onSelectArtist(artist.id) }
-            )
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!avatar.isNullOrBlank()) {
+                    AsyncImage(
+                        model = avatar,
+                        contentDescription = artist.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = artist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }

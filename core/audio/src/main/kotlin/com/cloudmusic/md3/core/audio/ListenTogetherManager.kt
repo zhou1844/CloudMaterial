@@ -355,7 +355,7 @@ class ListenTogetherManager @Inject constructor(
         playSharedTrack(queue[prevIdx])
     }
 
-    /** 上报本地播控操作（PLAY / PAUSE / seek / GOTO）给房间对方 */
+    /** 上报本地播控操作（PLAY / PAUSE / GOTO；拖动进度统一用当前 PLAY/PAUSE 态携带目标 progress 防止官方端误暂停） */
     fun reportLocalCommand(
         commandType: String,
         formerSongId: Long? = null,
@@ -366,10 +366,14 @@ class ListenTogetherManager @Inject constructor(
         val active = _room.value ?: return
         val st = playerController.playerState.value
         val targetId = overrideTrackId ?: st.currentTrack?.id ?: return
-        val normalizedCmd = if (commandType.equals("SEEK", ignoreCase = true)) "seek" else commandType
-        val fromId = if (normalizedCmd == "seek") -1L else (formerSongId ?: st.currentTrack?.id ?: targetId)
-        val progressMs = (overrideProgressMs ?: st.positionMs).coerceAtLeast(0L)
         val isPlaying = overridePlaying ?: st.isPlaying
+        val normalizedCmd = if (commandType.equals("SEEK", ignoreCase = true)) {
+            if (isPlaying) "PLAY" else "PAUSE"
+        } else {
+            commandType
+        }
+        val fromId = formerSongId ?: st.currentTrack?.id ?: targetId
+        val progressMs = (overrideProgressMs ?: st.positionMs).coerceAtLeast(0L)
         val nextSeq = ++clientSeq
         lastAppliedRemoteSeq = nextSeq
         lastRemotePlaying = isPlaying
@@ -444,20 +448,33 @@ class ListenTogetherManager @Inject constructor(
                 _room.value = statusRes.room
                 roomSongId = statusRes.room.songId
                 if (prevCount < 2 && statusRes.room.members.size >= 2 && isRoomHost) {
-                    // 好友刚刚加入房主房间：房主主动广播一次当前精确进度与播放/暂停态，确保对方秒对齐
-                    val cur = playerController.playerState.value
-                    cur.currentTrack?.let { activeTrack ->
-                        lastLocalActionMs = System.currentTimeMillis()
-                        runCatching {
-                            ncmClient.listenTogether.reportPlayCommand(
-                                roomId = roomId,
-                                commandType = if (cur.isPlaying) "PLAY" else "PAUSE",
-                                formerSongId = activeTrack.id,
-                                targetSongId = activeTrack.id,
-                                progressMs = cur.positionMs,
-                                isPlaying = cur.isPlaying,
-                                clientSeq = ++clientSeq
-                            )
+                    // 好友刚刚加入房主房间：立即 + 1.5 秒后两次广播房主当前精确进度，确保对方长连就绪后必同步，且房主 5 秒内不被对方初始进度拉偏
+                    val broadcastHostProgress: suspend () -> Unit = {
+                        val cur = playerController.playerState.value
+                        cur.currentTrack?.let { activeTrack ->
+                            val nextSeq = ++clientSeq
+                            lastAppliedRemoteSeq = nextSeq
+                            lastRemotePlaying = cur.isPlaying
+                            lastLocalActionMs = System.currentTimeMillis()
+                            lastCommandWasLocal = true
+                            runCatching {
+                                ncmClient.listenTogether.reportPlayCommand(
+                                    roomId = roomId,
+                                    commandType = if (cur.isPlaying) "PLAY" else "PAUSE",
+                                    formerSongId = activeTrack.id,
+                                    targetSongId = activeTrack.id,
+                                    progressMs = cur.positionMs,
+                                    isPlaying = cur.isPlaying,
+                                    clientSeq = nextSeq
+                                )
+                            }
+                        }
+                    }
+                    broadcastHostProgress()
+                    scope.launch(Dispatchers.IO) {
+                        delay(1_500L)
+                        if (_room.value?.roomId == roomId) {
+                            broadcastHostProgress()
                         }
                     }
                 }
