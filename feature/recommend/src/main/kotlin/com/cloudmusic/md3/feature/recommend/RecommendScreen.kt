@@ -960,7 +960,7 @@ fun PlaylistDetailScreen(
         }
     }
 
-    // 外部列表三个点（⋮）完整歌曲菜单（含播放页二级菜单全部功能 + 删除/移出）
+    // 外部列表三个点（⋮）完整歌曲菜单（纯正 MD3 胶囊风格，与播放页二级菜单统一）
     activeMoreTrack?.let { track ->
         val validArtists = track.artists.filter { it.id > 0L }
         val canManage = state.isCloudDisk || (state.isOwnerPlaylist && playlistId > 0L)
@@ -968,119 +968,202 @@ fun PlaylistDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 28.dp)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = track.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                )
+                Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+                    Text(
+                        text = track.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (track.artistText.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = track.artistText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+
                 if (isInTogetherRoom) {
-                    ListItem(
-                        leadingContent = {
-                            Icon(
-                                Icons.Rounded.People,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        headlineContent = {
-                            Text(
-                                text = "添加到一起听歌单",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        },
-                        supportingContent = { Text("同步加入双人当前一起听待播列表") },
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
                             .clickable {
                                 activeMoreTrack = null
                                 viewModel.addTrackToListenTogether(track)
                             }
-                    )
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.People,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "添加到一起听歌单",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
                 }
-                if (validArtists.isNotEmpty()) {
-                    ListItem(
-                        leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                        headlineContent = {
-                            Text(if (validArtists.size == 1) "查看歌手：${validArtists.first().name}" else "查看歌手（共 ${validArtists.size} 位）")
-                        },
-                        supportingContent = { Text("进入歌手主页浏览热门歌曲与专辑") },
+
+                // 第 1 行：查看歌手 | 添加到歌单
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (validArtists.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable {
+                                    activeMoreTrack = null
+                                    if (validArtists.size == 1) {
+                                        onOpenArtist(validArtists.first().id)
+                                    } else {
+                                        artistPickerTrack = track
+                                    }
+                                }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = if (validArtists.size == 1) "歌手主页" else "查看歌手 (${validArtists.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable {
                                 activeMoreTrack = null
-                                if (validArtists.size == 1) {
-                                    onOpenArtist(validArtists.first().id)
-                                } else {
-                                    artistPickerTrack = track
-                                }
+                                playlistPickerSingleTrack = track
+                                playlistPickerMode = "copy_single"
                             }
-                    )
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "添加到歌单",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                ListItem(
-                    leadingContent = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
-                    headlineContent = { Text("添加到其他歌单") },
-                    supportingContent = { Text("将歌曲收藏至你的自建歌单") },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            activeMoreTrack = null
-                            playlistPickerSingleTrack = track
-                            playlistPickerMode = "copy_single"
-                        }
-                )
-                ListItem(
-                    leadingContent = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                    headlineContent = { Text("下载当前歌曲（含离线歌词）") },
-                    supportingContent = { Text("按设置默认音质保存至本地曲库") },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            activeMoreTrack = null
-                            viewModel.downloadSingleTrack(track)
-                        }
-                )
-                ListItem(
-                    leadingContent = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                    headlineContent = { Text("下载高清歌曲封面") },
-                    supportingContent = { Text("保存原图至系统相册 Pictures/CloudMaterial") },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            activeMoreTrack = null
-                            viewModel.downloadTrackCover(track)
-                        }
-                )
-                if (canManage) {
-                    ListItem(
-                        leadingContent = {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        headlineContent = {
-                            Text(
-                                text = if (state.isCloudDisk) "从音乐网盘删除" else "移出当前歌单",
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        supportingContent = {
-                            Text(if (state.isCloudDisk) "永久删除该云盘曲目" else "仅从此歌单中移除")
-                        },
+
+                // 第 2 行：下载歌曲 | 保存高清封面
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable {
+                                activeMoreTrack = null
+                                viewModel.downloadSingleTrack(track)
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "下载歌曲",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable {
+                                activeMoreTrack = null
+                                viewModel.downloadTrackCover(track)
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "保存封面",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (canManage) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f))
                             .clickable {
                                 activeMoreTrack = null
                                 pendingRemoveTrack = track
                             }
-                    )
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (state.isCloudDisk) "从音乐网盘删除" else "移出当前歌单",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
                 }
             }
         }

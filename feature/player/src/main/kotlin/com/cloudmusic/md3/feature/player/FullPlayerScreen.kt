@@ -103,6 +103,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.cloudmusic.md3.core.designsystem.components.AmbientCoverBackground
 import com.cloudmusic.md3.core.designsystem.components.Md3MusicProgressBar
 import com.cloudmusic.md3.core.designsystem.components.QualityBadgePill
@@ -275,6 +277,23 @@ fun FullPlayerScreen(
                     )
                 }
 
+                // 统一大封面与歌词左上角小封面的内存缓存请求（同 Key 零重下，且 CDN 参数失败自动回退原图 URL）
+                var useRawCoverFallback by remember(track.id, track.coverUrl) { mutableStateOf(false) }
+                val coverCacheKey = "player_cover_${track.id}_${if (useRawCoverFallback) "raw" else "hd"}"
+                val coverImageModel = remember(track.id, track.coverUrl, useRawCoverFallback) {
+                    val targetUrl = if (useRawCoverFallback) {
+                        track.coverUrl?.replaceFirst("http://", "https://")
+                    } else {
+                        sizedNcmImageUrl(track.coverUrl, 800) ?: track.coverUrl
+                    }
+                    ImageRequest.Builder(context)
+                        .data(targetUrl)
+                        .memoryCacheKey(coverCacheKey)
+                        .placeholderMemoryCacheKey(coverCacheKey)
+                        .crossfade(false)
+                        .build()
+                }
+
                 // 主舞台：大封面与左上角小封面+歌词共享元素切换
                 // 封面与歌词交互隔离，防止误触跳转歌词进度
                 SharedTransitionLayout(
@@ -300,9 +319,14 @@ fun FullPlayerScreen(
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 AsyncImage(
-                                    model = sizedNcmImageUrl(track.coverUrl, 1080),
+                                    model = coverImageModel,
                                     contentDescription = track.name,
                                     contentScale = ContentScale.Crop,
+                                    onError = {
+                                        if (!useRawCoverFallback && !track.coverUrl.isNullOrBlank()) {
+                                            useRawCoverFallback = true
+                                        }
+                                    },
                                     modifier = Modifier
                                         .sharedElement(
                                             state = rememberSharedContentState(key = "album_cover"),
@@ -390,9 +414,14 @@ fun FullPlayerScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     AsyncImage(
-                                        model = sizedNcmImageUrl(track.coverUrl, 360),
+                                        model = coverImageModel,
                                         contentDescription = track.name,
                                         contentScale = ContentScale.Crop,
+                                        onError = {
+                                            if (!useRawCoverFallback && !track.coverUrl.isNullOrBlank()) {
+                                                useRawCoverFallback = true
+                                            }
+                                        },
                                         modifier = Modifier
                                             .sharedElement(
                                                 state = rememberSharedContentState(key = "album_cover"),

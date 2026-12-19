@@ -1304,6 +1304,7 @@ internal fun AddToPlaylistSheetContent(
         Text(
             text = "添加到歌单",
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
         )
         if (playlists.isEmpty()) {
@@ -1320,33 +1321,46 @@ internal fun AddToPlaylistSheetContent(
                 )
             }
         } else {
-            LazyColumn(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)
+            ) {
                 itemsIndexed(playlists, key = { _, p -> p.id }) { _, playlist ->
-                    ListItem(
-                        leadingContent = {
-                            AsyncImage(
-                                model = com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl(playlist.coverUrl, 160),
-                                contentDescription = playlist.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                            )
-                        },
-                        headlineContent = {
-                            Text(
-                                text = playlist.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        supportingContent = { Text("${playlist.trackCount} 首歌曲") },
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .fillMaxWidth()
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable { onSelectPlaylist(playlist) }
-                    )
+                            .padding(start = 10.dp, end = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AsyncImage(
+                            model = com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl(playlist.coverUrl, 160),
+                            contentDescription = playlist.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                        Text(
+                            text = playlist.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${playlist.trackCount} 首",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

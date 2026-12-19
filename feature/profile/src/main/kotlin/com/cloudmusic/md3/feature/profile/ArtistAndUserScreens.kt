@@ -1,6 +1,19 @@
 package com.cloudmusic.md3.feature.profile
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -247,88 +260,115 @@ fun ArtistDetailScreen(
                             }
                         }
                     }
-                    // 纯正 MD3 圆角胶囊分段切换（热门单曲 / 专辑）
-                    Row(
+                    // 纯正 MD3 滑行指示胶囊分段切换（热门单曲 / 专辑）
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            .padding(4.dp)
                     ) {
-                        val tabs = listOf("热门单曲 (${artist.hotTracks.size})", "专辑 (${albums.size})")
-                        tabs.forEachIndexed { idx, label ->
-                            val selected = selectedTab == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (selected) MaterialTheme.colorScheme.primaryContainer
-                                        else Color.Transparent
-                                    )
-                                    .clickable { selectedTab = idx }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                        val halfWidth = maxWidth / 2
+                        val indicatorOffset by animateDpAsState(
+                            targetValue = if (selectedTab == 0) 0.dp else halfWidth,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                            label = "artistTabIndicator"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .offset(x = indicatorOffset)
+                                .width(halfWidth)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                        )
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            val tabs = listOf("热门单曲 (${artist.hotTracks.size})", "专辑 (${albums.size})")
+                            tabs.forEachIndexed { idx, label ->
+                                val selected = selectedTab == idx
+                                val textColor by animateColorAsState(
+                                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    animationSpec = tween(200),
+                                    label = "artistTabText"
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { selectedTab = idx },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = textColor
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                if (selectedTab == 0) {
-                    if (artist.hotTracks.isEmpty()) {
-                        item {
-                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                Text("该歌手暂无可展示的热门单曲", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    } else {
-                        itemsIndexed(artist.hotTracks, key = { _, t -> t.id }) { idx, track ->
-                            TrackRowItem(
-                                track = track,
-                                index = idx,
-                                isActive = playerState.currentTrack?.id == track.id,
-                                onClick = { viewModel.playHotTrack(idx) }
-                            )
-                        }
-                    }
-                } else {
-                    if (albums.isEmpty()) {
-                        item {
-                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                Text("该歌手暂无专辑数据", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    } else {
-                        items(albums, key = { "alb_${it.id}" }) { album ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenAlbum(album.id) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AsyncImage(
-                                    model = album.coverUrl,
-                                    contentDescription = album.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(58.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(album.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(artist.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 热门单曲 / 专辑内容左右滑动切换动效
+                item(key = "artist_tab_content") {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 380f)) { it / 3 * dir } + fadeIn(tween(220))) togetherWith
+                                (slideOutHorizontally(tween(180)) { -it / 4 * dir } + fadeOut(tween(150)))
+                        },
+                        label = "artistContentSwitch"
+                    ) { tab ->
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (tab == 0) {
+                                if (artist.hotTracks.isEmpty()) {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                        Text("该歌手暂无可展示的热门单曲", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                } else {
+                                    artist.hotTracks.forEachIndexed { idx, track ->
+                                        TrackRowItem(
+                                            track = track,
+                                            index = idx,
+                                            isActive = playerState.currentTrack?.id == track.id,
+                                            onClick = { viewModel.playHotTrack(idx) }
+                                        )
+                                    }
+                                }
+                            } else {
+                                if (albums.isEmpty()) {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                        Text("该歌手暂无专辑数据", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                } else {
+                                    albums.forEach { album ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onOpenAlbum(album.id) }
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AsyncImage(
+                                                model = album.coverUrl,
+                                                contentDescription = album.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(58.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            )
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(album.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(artist.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
