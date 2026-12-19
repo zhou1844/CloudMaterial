@@ -133,6 +133,8 @@ fun FullPlayerScreen(
     onConsumeInitialOpenComments: () -> Unit = {},
     isRoamMode: Boolean = false,
     onFmDislike: (() -> Unit)? = null,
+    onFmPrevious: (() -> Unit)? = null,
+    canFmPrevious: Boolean = true,
     onFmNext: (() -> Unit)? = null,
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
@@ -593,14 +595,25 @@ fun FullPlayerScreen(
                             Icon(modeIcon, contentDescription = playerState.playMode.label, tint = Color.White)
                         }
                     }
-                    IconButton(onClick = {
-                        if (togetherRoom != null) {
-                            viewModel.skipTogetherPrevious()
-                        } else {
-                            viewModel.playerController.skipPrevious()
+                    val prevEnabled = if (togetherRoom != null) true else if (isRoamMode) canFmPrevious else true
+                    IconButton(
+                        enabled = prevEnabled,
+                        onClick = {
+                            if (togetherRoom != null) {
+                                viewModel.skipTogetherPrevious()
+                            } else if (isRoamMode && onFmPrevious != null) {
+                                onFmPrevious()
+                            } else {
+                                viewModel.playerController.skipPrevious()
+                            }
                         }
-                    }) {
-                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "上一曲", tint = Color.White, modifier = Modifier.size(34.dp))
+                    ) {
+                        Icon(
+                            Icons.Rounded.SkipPrevious,
+                            contentDescription = "上一曲",
+                            tint = if (prevEnabled) Color.White else Color.White.copy(alpha = 0.28f),
+                            modifier = Modifier.size(34.dp)
+                        )
                     }
                     FilledIconButton(
                         onClick = {

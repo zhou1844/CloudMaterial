@@ -172,11 +172,13 @@ fun CloudMusicAppRoot(
                     val roamState by roamViewModel.uiState.collectAsStateWithLifecycle()
                     val playerState by playerController.playerState.collectAsStateWithLifecycle()
 
-                    LaunchedEffect(roamState.fmTracks) {
-                        if (!playerState.hasActiveTrack && roamState.fmTracks.isNotEmpty()) {
-                            playerController.playTracks(roamState.fmTracks, roamState.currentFmIndex)
-                        }
+                    LaunchedEffect(roamState.fmTracks.size) {
+                        roamViewModel.ensureRoamStartedIfIdle()
                     }
+
+                    val isPlayingRoamTrack = playerState.currentTrack?.id?.let { activeId ->
+                        roamState.fmTracks.any { it.id == activeId }
+                    } == true
 
                     if (playerState.hasActiveTrack) {
                         FullPlayerScreen(
@@ -185,6 +187,8 @@ fun CloudMusicAppRoot(
                             onOpenUserProfile = ::openUser,
                             isRoamMode = true,
                             onFmDislike = { roamViewModel.dislikeCurrentTrack() },
+                            onFmPrevious = { roamViewModel.previousFmTrack() },
+                            canFmPrevious = isPlayingRoamTrack && roamState.canGoPrevious,
                             onFmNext = { roamViewModel.nextFmTrack() }
                         )
                     } else {

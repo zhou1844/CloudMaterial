@@ -239,6 +239,13 @@ class PlayerController @Inject constructor(
         loadAndPlay(target, startPositionMs = startPositionMs, autoPlay = autoPlay)
     }
 
+    /** 静默更新播放队列与当前索引（不打断当前播放，供漫游后台预加载使用） */
+    fun updateQueueSilently(tracks: List<Track>, currentIndex: Int) {
+        if (tracks.isEmpty()) return
+        val safeIdx = currentIndex.coerceIn(0, tracks.lastIndex)
+        _playerState.update { it.copy(queue = tracks, currentIndex = safeIdx) }
+    }
+
     fun playTrack(track: Track) {
         if (onExternalPlayIntercept?.invoke(track) == true) return
         val currentQueue = _playerState.value.queue
