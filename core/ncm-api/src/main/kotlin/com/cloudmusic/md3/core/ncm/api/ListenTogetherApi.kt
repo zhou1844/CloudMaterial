@@ -31,7 +31,7 @@ data class TogetherSyncSnapshot(
     val members: List<ListenTogetherMember> = emptyList()
 )
 
-/** 网易云官方「一起听」协议接口（全量使用真实 /api/listentogether 端点） */
+/** 网易云官方「一起听」协议接口（全量使用真实 /api/listen/together 端点） */
 class ListenTogetherApi(private val client: NcmHttpClient) {
     private val log = CloudLogger.tagged("ncm-api:together")
 
@@ -52,11 +52,15 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
             urlMatch ?: text
         }
 
-        val roomId = Regex("""roomId=([A-Za-z0-9_-]+)""").find(candidateText)?.groupValues?.get(1)
+        val decoded = runCatching { java.net.URLDecoder.decode(candidateText, "UTF-8") }.getOrDefault(candidateText)
+        val decodedTwice = runCatching { java.net.URLDecoder.decode(decoded, "UTF-8") }.getOrDefault(decoded)
+        val searchText = "$decodedTwice $candidateText"
+
+        val roomId = Regex("""roomId=([A-Za-z0-9_-]+)""").find(searchText)?.groupValues?.get(1)
             ?: text.takeIf { it.matches(Regex("""[A-Za-z0-9_-]{8,80}""")) }
             ?: return@withContext null
 
-        val inviterId = Regex("""inviterId=(\d+)""").find(candidateText)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val inviterId = Regex("""(?:inviterId|userid|userId)=(\d+)""").find(searchText)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         log.i("Resolved share text -> roomId=$roomId inviterId=$inviterId")
         roomId to inviterId
     }
@@ -64,7 +68,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
     /** 创建官方一起听房间 */
     suspend fun createRoom(trackId: Long, inviterId: Long): ListenTogetherRoom {
         val root = client.postEapi(
-            apiPath = "/api/listentogether/room/create",
+            apiPath = "/api/listen/together/room/create",
             params = mapOf(
                 "refer" to JsonPrimitive("songplay_more"),
                 "songId" to JsonPrimitive(trackId)
@@ -87,7 +91,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
     /** 校验房间是否可加入 */
     suspend fun checkRoom(roomId: String): Boolean {
         val root = client.postEapi(
-            apiPath = "/api/listentogether/room/check",
+            apiPath = "/api/listen/together/room/check",
             params = mapOf("roomId" to JsonPrimitive(roomId)),
             checkBusinessCode = false
         )
@@ -101,11 +105,11 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
     suspend fun acceptRoom(roomId: String, inviterId: Long = 0L): Boolean {
         val params = buildMap<String, JsonElement> {
             put("roomId", JsonPrimitive(roomId))
-            put("refer", JsonPrimitive("songplay_more"))
+            put("refer", JsonPrimitive("inbox_invite"))
             if (inviterId > 0L) put("inviterId", JsonPrimitive(inviterId))
         }
         val root = client.postEapi(
-            apiPath = "/api/listentogether/accept",
+            apiPath = "/api/listen/together/play/invitation/accept",
             params = params,
             checkBusinessCode = false
         )
@@ -122,7 +126,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
     suspend fun fetchStatusResult(): TogetherStatusResult {
         return runCatching {
             val root = client.postEapi(
-                apiPath = "/api/listentogether/status/get",
+                apiPath = "/api/listen/together/status/get",
                 checkBusinessCode = false
             )
             val data = root.obj("data") ?: return TogetherStatusResult.ClosedOrLeft
@@ -153,7 +157,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
     /** 拉取一起听房间共享歌单 + 实时播控状态（双端同步核心接口） */
     suspend fun fetchSyncSnapshot(roomId: String): TogetherSyncSnapshot? {
         val root = client.postEapi(
-            apiPath = "/api/listentogether/sync/playlist/get",
+            apiPath = "/api/listen/together/sync/playlist/get",
             params = mapOf("roomId" to JsonPrimitive(roomId)),
             checkBusinessCode = false
         )
@@ -237,7 +241,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
         progressMs: Long
     ) {
         client.postEapi(
-            apiPath = "/api/listentogether/heatbeat",
+            apiPath = "/api/listen/together/heatbeat",
             params = mapOf(
                 "roomId" to JsonPrimitive(roomId),
                 "songId" to JsonPrimitive(songId),
@@ -267,7 +271,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
             put("clientSeq", JsonPrimitive(clientSeq))
         }
         val root = client.postEapi(
-            apiPath = "/api/listentogether/play/command/report",
+            apiPath = "/api/listen/together/play/command/report",
             params = mapOf(
                 "roomId" to JsonPrimitive(roomId),
                 "commandInfo" to JsonPrimitive(cmdInfo.toString())
@@ -286,25 +290,27 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
         version: Long
     ) {
         if (trackIds.isEmpty()) return
-        val idsStr = trackIds.distinct().take(100).joinToString(",")
+        val idPrimitives = trackIds.distinct().take(100).map { JsonPrimitive(it.toString()) }
         val cmdInfo = buildJsonObject {
             put("commandType", JsonPrimitive("REPLACE"))
             put(
                 "version",
-                JsonPrimitive(
-                    buildJsonObject {
-                        put("userId", JsonPrimitive(userId))
-                        put("version", JsonPrimitive(version))
-                    }.toString()
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("userId", JsonPrimitive(userId))
+                            put("version", JsonPrimitive(version))
+                        }
+                    )
                 )
             )
             put("anchorSongId", JsonPrimitive(currentTrackId.toString()))
             put("anchorPosition", JsonPrimitive(-1))
-            put("randomList", JsonPrimitive(idsStr))
-            put("displayList", JsonPrimitive(idsStr))
+            put("randomList", JsonArray(idPrimitives))
+            put("displayList", JsonArray(idPrimitives))
         }
         val root = client.postEapi(
-            apiPath = "/api/listentogether/sync/list/command/report",
+            apiPath = "/api/listen/together/sync/list/command/report",
             params = mapOf(
                 "roomId" to JsonPrimitive(roomId),
                 "playlistParam" to JsonPrimitive(cmdInfo.toString())
@@ -317,7 +323,7 @@ class ListenTogetherApi(private val client: NcmHttpClient) {
     /** 结束/退出一起听房间 */
     suspend fun endRoom(roomId: String) {
         client.postEapi(
-            apiPath = "/api/listentogether/end/v2",
+            apiPath = "/api/listen/together/end/v2",
             params = mapOf("roomId" to JsonPrimitive(roomId)),
             checkBusinessCode = false
         )
