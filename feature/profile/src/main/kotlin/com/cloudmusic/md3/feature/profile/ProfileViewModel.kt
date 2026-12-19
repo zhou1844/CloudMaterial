@@ -84,8 +84,8 @@ class ProfileViewModel @Inject constructor(
     private val _followListState = MutableStateFlow(FollowListUiState())
     val followListState: StateFlow<FollowListUiState> = _followListState.asStateFlow()
 
-    private val _historyState = MutableStateFlow(PlayHistoryUiState())
-    val historyState: StateFlow<PlayHistoryUiState> = _historyState.asStateFlow()
+    /** 本机离线听歌历史记录 */
+    val localPlayHistory: StateFlow<List<Track>> = playerController.playHistory
 
     private var qrPollJob: Job? = null
     private var smsTimerJob: Job? = null
@@ -176,28 +176,13 @@ class ProfileViewModel @Inject constructor(
         _followListState.update { it.copy(isVisible = false) }
     }
 
-    /** 打开「最近听歌历史记录」弹窗 */
-    fun openHistorySheet() {
-        val uid = profile.value?.userId ?: return
-        _historyState.update { it.copy(isVisible = true, isLoading = true, errorMessage = null) }
-        viewModelScope.launch {
-            runCatching { ncmClient.account.fetchRecentPlayHistory(uid, limit = 100) }
-                .onSuccess { tracks ->
-                    _historyState.update { it.copy(isLoading = false, tracks = tracks) }
-                }
-                .onFailure { err ->
-                    log.w("Fetch play history failed: ${err.message}")
-                    _historyState.update { it.copy(isLoading = false, errorMessage = err.message ?: "加载历史记录失败") }
-                }
-        }
-    }
-
-    fun closeHistorySheet() {
-        _historyState.update { it.copy(isVisible = false) }
+    fun clearLocalPlayHistory() {
+        playerController.clearPlayHistory()
+        DynamicIslandNotifier.post("已清空本地历史记录", type = DynamicPillType.SUCCESS, durationMs = 1800L)
     }
 
     fun playHistoryTrack(index: Int) {
-        val list = _historyState.value.tracks
+        val list = localPlayHistory.value
         if (index in list.indices) {
             playerController.playTracks(list, index)
         }

@@ -79,13 +79,48 @@ class PlayerController @Inject constructor(
     val customEqPresets: Flow<List<EqPreset>> = eqPresetDao.observeCustomPresets()
         .map { list -> list.map { it.toDomain() } }
 
+    /** 本机离线听歌历史记录（播一首记一首，纯本地 JSON 持久化，不联网） */
+    private val historyJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val historyFile: java.io.File get() = java.io.File(context.filesDir, "local_play_history.json")
+    private val _playHistory = MutableStateFlow<List<Track>>(emptyList())
+    val playHistory: StateFlow<List<Track>> = _playHistory.asStateFlow()
+
     private var loadTrackJob: Job? = null
     private var progressJob: Job? = null
     private var mediaControllerBound: Boolean = false
 
     init {
+        loadLocalPlayHistory()
         observePreferences()
         attachExoPlayerListener()
+    }
+
+    private fun loadLocalPlayHistory() {
+        scope.launch(Dispatchers.IO) {
+            val loaded = runCatching {
+                if (historyFile.exists()) {
+                    historyJson.decodeFromString<List<Track>>(historyFile.readText())
+                } else emptyList()
+            }.getOrDefault(emptyList())
+            _playHistory.value = loaded
+        }
+    }
+
+    private fun recordLocalPlayHistory(track: Track) {
+        val next = (listOf(track) + _playHistory.value.filterNot { it.id == track.id }).take(200)
+        _playHistory.value = next
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                historyFile.writeText(historyJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(Track.serializer()), next))
+            }
+        }
+    }
+
+    fun clearPlayHistory() {
+        _playHistory.value = emptyList()
+        scope.launch(Dispatchers.IO) {
+            runCatching { if (historyFile.exists()) historyFile.delete() }
+        }
     }
 
     private fun observePreferences() {
@@ -378,6 +413,7 @@ class PlayerController @Inject constructor(
         loadTrackJob?.cancel()
         _lyrics.value = null
         _playerState.update { it.copy(isBuffering = true, errorMessage = null) }
+        recordLocalPlayHistory(track)
 
         loadTrackJob = scope.launch {
             try {

@@ -214,28 +214,37 @@ fun ArtistDetailScreen(
                     }
                     if (artist.briefDesc.isNotBlank()) {
                         var bioExpanded by remember(artist.id) { mutableStateOf(false) }
+                        var bioHasOverflow by remember(artist.id) { mutableStateOf(false) }
+                        val canExpand = bioHasOverflow || bioExpanded
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { bioExpanded = !bioExpanded }
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .then(if (canExpand) Modifier.clickable { bioExpanded = !bioExpanded } else Modifier)
                                 .animateContentSize()
-                                .padding(vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = artist.briefDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = if (bioExpanded) Int.MAX_VALUE else 3,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { result ->
+                                    if (!bioExpanded) {
+                                        bioHasOverflow = result.hasVisualOverflow
+                                    }
+                                }
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = if (bioExpanded) "收起简介 ⌃" else "展开全部简介 ⌄",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            if (canExpand) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (bioExpanded) "收起简介 ⌃" else "展开全部简介 ⌄",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                     // 纯正 MD3 圆角胶囊分段切换（热门单曲 / 专辑）

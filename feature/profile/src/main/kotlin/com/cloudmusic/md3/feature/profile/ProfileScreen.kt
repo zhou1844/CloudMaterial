@@ -47,6 +47,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,12 +94,13 @@ fun ProfileScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val loginState by viewModel.loginState.collectAsStateWithLifecycle()
     val followListState by viewModel.followListState.collectAsStateWithLifecycle()
-    val historyState by viewModel.historyState.collectAsStateWithLifecycle()
+    val localHistory by viewModel.localPlayHistory.collectAsStateWithLifecycle()
     val playerState by viewModel.playerController.playerState.collectAsStateWithLifecycle()
 
     val likedPlaylist = playlists.firstOrNull { it.isLikedPlaylist }
     val otherPlaylists = playlists.filterNot { it.isLikedPlaylist }
     var showAvatarMenuSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
     var pendingCropAvatarUri by remember { mutableStateOf<Uri?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(
@@ -106,43 +109,43 @@ fun ProfileScreen(
         if (uri != null) pendingCropAvatarUri = uri
     }
 
-    LazyColumn(
+    // 顶部下拉刷新（不再在个人页放置手动刷新与调试按钮）
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = { if (profile != null) viewModel.refreshAccount() },
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 168.dp)
+            .statusBarsPadding()
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "我的",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Row {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "设置")
-                    }
-                    IconButton(onClick = onOpenDevTools) {
-                        Icon(Icons.Rounded.BugReport, contentDescription = "调试日志")
-                    }
-                    if (profile != null) {
-                        IconButton(onClick = { viewModel.refreshAccount() }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "同步账户")
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 168.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "我的",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Row {
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "设置")
                         }
-                        IconButton(onClick = { viewModel.logout() }) {
-                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "退出登录")
+                        if (profile != null) {
+                            IconButton(onClick = { viewModel.logout() }) {
+                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "退出登录")
+                            }
                         }
                     }
                 }
             }
-        }
 
         // 账户信息卡片
         item {
@@ -155,11 +158,11 @@ fun ProfileScreen(
                 AccountProfileCard(
                     profile = profile!!,
                     isRefreshing = isRefreshing,
-                    historyCount = historyState.tracks.size,
+                    historyCount = localHistory.size,
                     onAvatarClick = { showAvatarMenuSheet = true },
                     onFollowsClick = { viewModel.openFollowsList() },
                     onFollowedsClick = { viewModel.openFollowedsList() },
-                    onHistoryClick = { viewModel.openHistorySheet() },
+                    onHistoryClick = { showHistorySheet = true },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -256,61 +259,61 @@ fun ProfileScreen(
                 }
             }
         }
+        }
     }
 
-    // 最近听歌历史记录弹窗
-    if (historyState.isVisible) {
-        ModalBottomSheet(onDismissRequest = { viewModel.closeHistorySheet() }) {
+    // 本机离线听歌历史记录弹窗（播一首记一首，纯本机记录）
+    if (showHistorySheet) {
+        ModalBottomSheet(onDismissRequest = { showHistorySheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
                     .padding(bottom = 28.dp)
             ) {
-                Text(
-                    text = "历史记录${if (historyState.tracks.isNotEmpty()) " (${historyState.tracks.size})" else ""}",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-                when {
-                    historyState.isLoading -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(220.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "历史记录 (${localHistory.size})",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (localHistory.isNotEmpty()) {
+                        TextButton(onClick = { viewModel.clearLocalPlayHistory() }) {
+                            Text("清空")
                         }
                     }
-                    historyState.tracks.isEmpty() -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = historyState.errorMessage ?: "暂无听歌历史记录",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                if (localHistory.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "本机暂无播放历史，听过的歌曲会自动记录在这里",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(460.dp)
+                    ) {
+                        itemsIndexed(localHistory, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+                            TrackRowItem(
+                                track = track,
+                                index = idx,
+                                isActive = playerState.currentTrack?.id == track.id,
+                                onClick = { viewModel.playHistoryTrack(idx) }
                             )
-                        }
-                    }
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(460.dp)
-                        ) {
-                            itemsIndexed(historyState.tracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
-                                TrackRowItem(
-                                    track = track,
-                                    index = idx,
-                                    isActive = playerState.currentTrack?.id == track.id,
-                                    onClick = { viewModel.playHistoryTrack(idx) }
-                                )
-                            }
                         }
                     }
                 }
@@ -571,7 +574,7 @@ private fun AccountProfileCard(
                 StatCell(value = "${profile.followeds}", label = "粉丝", onClick = onFollowedsClick)
                 StatCell(value = "Lv.${profile.level}", label = "等级")
                 StatCell(
-                    value = if (historyCount > 0) "$historyCount" else "查看",
+                    value = "$historyCount",
                     label = "历史记录",
                     onClick = onHistoryClick
                 )

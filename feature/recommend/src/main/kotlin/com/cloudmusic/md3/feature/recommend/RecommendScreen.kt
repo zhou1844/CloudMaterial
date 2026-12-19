@@ -798,91 +798,160 @@ fun PlaylistDetailScreen(
             }
         }
 
-        // 多选模式底部批量操作胶囊栏
+        // 多选模式底部批量操作胶囊栏（等宽图标+文字上下排布，彻底避免按钮挤压变形）
         if (selectionMode) {
             val clipboard = LocalClipboardManager.current
             val selectedTracks = state.filteredTracks.filter { it.id in selectedTrackIds }
             val canDeleteOrRemove = state.isCloudDisk || (state.isOwnerPlaylist && playlistId > 0L)
             val canMove = state.isOwnerPlaylist && playlistId > 0L
+            val enabled = selectedTracks.isNotEmpty()
+            val activeTint = MaterialTheme.colorScheme.primary
+            val disabledTint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f)
+            val errTint = MaterialTheme.colorScheme.error
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 tonalElevation = 6.dp,
                 shadowElevation = 8.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(bottom = 94.dp, start = 14.dp, end = 14.dp)
+                    .padding(bottom = 94.dp, start = 16.dp, end = 16.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        enabled = selectedTracks.isNotEmpty(),
-                        onClick = {
-                            val copied = selectedTracks.joinToString("\n") { it.name }
-                            clipboard.setText(AnnotatedString(copied))
-                            DynamicIslandNotifier.post(
-                                title = if (selectedTracks.size == 1) "已复制歌名" else "已复制 ${selectedTracks.size} 首歌曲名",
-                                subtitle = selectedTracks.first().name,
-                                type = DynamicPillType.SUCCESS,
-                                durationMs = 1800L
-                            )
-                            selectionMode = false
-                            selectedTrackIds = emptySet()
-                        }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = enabled) {
+                                val copied = selectedTracks.joinToString("\n") { it.name }
+                                clipboard.setText(AnnotatedString(copied))
+                                DynamicIslandNotifier.post(
+                                    title = if (selectedTracks.size == 1) "已复制歌名" else "已复制 ${selectedTracks.size} 首歌曲名",
+                                    subtitle = selectedTracks.first().name,
+                                    type = DynamicPillType.SUCCESS,
+                                    durationMs = 1800L
+                                )
+                                selectionMode = false
+                                selectedTrackIds = emptySet()
+                            }
+                            .padding(vertical = 6.dp)
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("歌名")
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = "复制歌名",
+                            tint = if (enabled) activeTint else disabledTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "歌名",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (enabled) activeTint else disabledTint,
+                            maxLines = 1
+                        )
                     }
-                    TextButton(
-                        enabled = selectedTracks.isNotEmpty(),
-                        onClick = { playlistPickerMode = "copy_batch" }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = enabled) { playlistPickerMode = "copy_batch" }
+                            .padding(vertical = 6.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("收藏")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            contentDescription = "收藏到歌单",
+                            tint = if (enabled) activeTint else disabledTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "收藏",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (enabled) activeTint else disabledTint,
+                            maxLines = 1
+                        )
                     }
                     if (canMove) {
-                        TextButton(
-                            enabled = selectedTracks.isNotEmpty(),
-                            onClick = { playlistPickerMode = "move_batch" }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(enabled = enabled) { playlistPickerMode = "move_batch" }
+                                .padding(vertical = 6.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("移动")
+                            Icon(
+                                Icons.AutoMirrored.Rounded.DriveFileMove,
+                                contentDescription = "移动到歌单",
+                                tint = if (enabled) activeTint else disabledTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "移动",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (enabled) activeTint else disabledTint,
+                                maxLines = 1
+                            )
                         }
                     }
-                    TextButton(
-                        enabled = selectedTracks.isNotEmpty(),
-                        onClick = {
-                            viewModel.batchDownloadTracks(selectedTracks)
-                            selectionMode = false
-                            selectedTrackIds = emptySet()
-                        }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = enabled) {
+                                viewModel.batchDownloadTracks(selectedTracks)
+                                selectionMode = false
+                                selectedTrackIds = emptySet()
+                            }
+                            .padding(vertical = 6.dp)
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("下载")
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = "批量下载",
+                            tint = if (enabled) activeTint else disabledTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "下载",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (enabled) activeTint else disabledTint,
+                            maxLines = 1
+                        )
                     }
                     if (canDeleteOrRemove) {
-                        TextButton(
-                            enabled = selectedTracks.isNotEmpty(),
-                            onClick = { pendingBatchDelete = true }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(enabled = enabled) { pendingBatchDelete = true }
+                                .padding(vertical = 6.dp)
                         ) {
                             Icon(
                                 Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp)
+                                contentDescription = if (state.isCloudDisk) "删除" else "移出",
+                                tint = if (enabled) errTint else disabledTint,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 text = if (state.isCloudDisk) "删除" else "移出",
-                                color = MaterialTheme.colorScheme.error
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (enabled) errTint else disabledTint,
+                                maxLines = 1
                             )
                         }
                     }
