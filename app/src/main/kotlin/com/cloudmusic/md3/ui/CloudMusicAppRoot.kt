@@ -81,18 +81,19 @@ fun CloudMusicAppRoot(
 
     var showFullPlayer by remember { mutableStateOf(false) }
     var returnToPlayerComments by remember { mutableStateOf(false) }
-    var returnOriginRoute by remember { mutableStateOf<String?>(null) }
+    var returnOriginEntryId by remember { mutableStateOf<String?>(null) }
     var hasVisitedUserDetail by remember { mutableStateOf(false) }
     var pendingReopenComments by remember { mutableStateOf(false) }
 
-    // 从评论区进入他人主页后，仅在真正返回到离开前的原始页面时才恢复播放界面与评论区（进入主页内歌单/专辑不误触）
-    LaunchedEffect(currentRoute) {
+    // 用 NavBackStackEntry 唯一 UUID 判断是否真正回到离开前的原页面（避免「原页面也是歌单」时点进他人歌单模板路由撞车）
+    val currentEntryId = backStackEntry?.id
+    LaunchedEffect(currentEntryId, currentRoute) {
         if (returnToPlayerComments) {
             if (currentRoute == ROUTE_USER_DETAIL) {
                 hasVisitedUserDetail = true
-            } else if (hasVisitedUserDetail && currentRoute == returnOriginRoute) {
+            } else if (hasVisitedUserDetail && currentEntryId != null && currentEntryId == returnOriginEntryId) {
                 returnToPlayerComments = false
-                returnOriginRoute = null
+                returnOriginEntryId = null
                 hasVisitedUserDetail = false
                 pendingReopenComments = true
                 showFullPlayer = true
@@ -326,7 +327,7 @@ fun CloudMusicAppRoot(
                     onOpenArtist = ::openArtist,
                     onOpenUserProfile = ::openUser,
                     onOpenUserProfileFromComments = { uid ->
-                        returnOriginRoute = currentRoute
+                        returnOriginEntryId = backStackEntry?.id
                         hasVisitedUserDetail = false
                         returnToPlayerComments = true
                         showFullPlayer = false
