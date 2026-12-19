@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cloudmusic.md3.core.audio.PlayerController
 import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
 import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.download.MediaDownloadManager
 import com.cloudmusic.md3.core.logger.CloudLogger
 import com.cloudmusic.md3.core.model.PlaylistSummary
+import com.cloudmusic.md3.core.model.Track
 import com.cloudmusic.md3.core.model.UserProfile
 import com.cloudmusic.md3.core.ncm.NcmClient
 import com.cloudmusic.md3.core.ncm.api.QrLoginStatus
@@ -29,6 +31,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+data class PlayHistoryUiState(
+    val isVisible: Boolean = false,
+    val isLoading: Boolean = false,
+    val tracks: List<Track> = emptyList(),
+    val errorMessage: String? = null
+)
 
 data class FollowListUiState(
     val isVisible: Boolean = false,
@@ -51,7 +60,8 @@ data class LoginUiState(
 class ProfileViewModel @Inject constructor(
     private val ncmClient: NcmClient,
     private val accountRepo: AccountRepository,
-    private val downloadManager: MediaDownloadManager
+    private val downloadManager: MediaDownloadManager,
+    val playerController: PlayerController
 ) : ViewModel() {
     private val log = CloudLogger.tagged("feature:profile")
 
@@ -73,6 +83,9 @@ class ProfileViewModel @Inject constructor(
 
     private val _followListState = MutableStateFlow(FollowListUiState())
     val followListState: StateFlow<FollowListUiState> = _followListState.asStateFlow()
+
+    private val _historyState = MutableStateFlow(PlayHistoryUiState())
+    val historyState: StateFlow<PlayHistoryUiState> = _historyState.asStateFlow()
 
     private var qrPollJob: Job? = null
     private var smsTimerJob: Job? = null
@@ -161,6 +174,33 @@ class ProfileViewModel @Inject constructor(
 
     fun closeFollowList() {
         _followListState.update { it.copy(isVisible = false) }
+    }
+
+    /** 打开「最近听歌历史记录」弹窗 */
+    fun openHistorySheet() {
+        val uid = profile.value?.userId ?: return
+        _historyState.update { it.copy(isVisible = true, isLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            runCatching { ncmClient.account.fetchRecentPlayHistory(uid, limit = 100) }
+                .onSuccess { tracks ->
+                    _historyState.update { it.copy(isLoading = false, tracks = tracks) }
+                }
+                .onFailure { err ->
+                    log.w("Fetch play history failed: ${err.message}")
+                    _historyState.update { it.copy(isLoading = false, errorMessage = err.message ?: "加载历史记录失败") }
+                }
+        }
+    }
+
+    fun closeHistorySheet() {
+        _historyState.update { it.copy(isVisible = false) }
+    }
+
+    fun playHistoryTrack(index: Int) {
+        val list = _historyState.value.tracks
+        if (index in list.indices) {
+            playerController.playTracks(list, index)
+        }
     }
 
     fun openLoginSheet() {

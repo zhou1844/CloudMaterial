@@ -106,6 +106,14 @@ import coil3.compose.AsyncImage
 import com.cloudmusic.md3.core.designsystem.components.AmbientCoverBackground
 import com.cloudmusic.md3.core.designsystem.components.Md3MusicProgressBar
 import com.cloudmusic.md3.core.designsystem.components.QualityBadgePill
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
+import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl
 import com.cloudmusic.md3.core.designsystem.theme.LocalAlbumPalette
 import com.cloudmusic.md3.core.model.ChorusSegment
@@ -171,6 +179,7 @@ fun FullPlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showArtistPicker by remember { mutableStateOf(false) }
     var showVolumeSheet by remember { mutableStateOf(false) }
+    var showCoverPreview by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var pendingAddToPlaylistTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
     var showTogetherSheet by remember { mutableStateOf(false) }
@@ -320,6 +329,15 @@ fun FullPlayerScreen(
                                         }
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
+                                        .combinedClickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { showLyrics = true },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                showCoverPreview = true
+                                            }
+                                        )
                                 )
                                 Spacer(Modifier.height(22.dp))
                                 Text(
@@ -329,7 +347,23 @@ fun FullPlayerScreen(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { showLyrics = true },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                clipboard.setText(AnnotatedString(track.name))
+                                                DynamicIslandNotifier.post(
+                                                    "已复制歌名",
+                                                    track.name,
+                                                    DynamicPillType.SUCCESS,
+                                                    durationMs = 1800L
+                                                )
+                                            }
+                                        )
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Box(
@@ -806,6 +840,95 @@ fun FullPlayerScreen(
                 onUpdateConfig = { viewModel.playerController.updateAudioEffect(it) },
                 onSaveCustomPreset = { viewModel.playerController.saveCustomEqPreset(it) }
             )
+        }
+    }
+
+    // 长按专辑封面查看大图（支持双指缩放与一键保存高清封面）
+    if (showCoverPreview && track != null) {
+        var previewScale by remember { mutableFloatStateOf(1f) }
+        var previewOffsetX by remember { mutableFloatStateOf(0f) }
+        var previewOffsetY by remember { mutableFloatStateOf(0f) }
+        Dialog(
+            onDismissRequest = { showCoverPreview = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showCoverPreview = false }
+                    )
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (previewScale * zoom).coerceIn(1f, 4f)
+                            previewScale = nextScale
+                            if (nextScale > 1f) {
+                                previewOffsetX += pan.x
+                                previewOffsetY += pan.y
+                            } else {
+                                previewOffsetX = 0f
+                                previewOffsetY = 0f
+                            }
+                        }
+                    }
+            ) {
+                AsyncImage(
+                    model = sizedNcmImageUrl(track.coverUrl, 1600),
+                    contentDescription = track.album.name.ifBlank { track.name },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth(0.92f)
+                        .aspectRatio(1f)
+                        .graphicsLayer {
+                            scaleX = previewScale
+                            scaleY = previewScale
+                            translationX = previewOffsetX
+                            translationY = previewOffsetY
+                        }
+                        .clip(RoundedCornerShape(20.dp))
+                )
+                IconButton(
+                    onClick = { showCoverPreview = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "关闭大图", tint = Color.White)
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = track.album.name.ifBlank { track.name },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            viewModel.downloadCurrentCover()
+                            showCoverPreview = false
+                        },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("保存高清封面")
+                    }
+                }
+            }
         }
     }
 

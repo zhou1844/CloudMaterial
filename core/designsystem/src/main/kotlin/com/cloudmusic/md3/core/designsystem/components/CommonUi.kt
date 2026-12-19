@@ -34,8 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,6 +160,13 @@ fun TrackRowItem(
     onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    val effectiveLongClick: () -> Unit = onLongClick ?: {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        clipboard.setText(AnnotatedString(track.name))
+        DynamicIslandNotifier.post("已复制歌名", track.name, DynamicPillType.SUCCESS, durationMs = 1800L)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -170,7 +181,7 @@ fun TrackRowItem(
             )
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = onLongClick
+                onLongClick = effectiveLongClick
             )
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically

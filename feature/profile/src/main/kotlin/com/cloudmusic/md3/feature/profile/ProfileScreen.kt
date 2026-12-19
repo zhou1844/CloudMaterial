@@ -69,7 +69,9 @@ import coil3.compose.AsyncImage
 import com.cloudmusic.md3.core.designsystem.components.FrostedCard
 import com.cloudmusic.md3.core.designsystem.components.ImageCropDialog
 import com.cloudmusic.md3.core.designsystem.components.SectionHeader
+import com.cloudmusic.md3.core.designsystem.components.TrackRowItem
 import com.cloudmusic.md3.core.designsystem.components.VipBadgePill
+import androidx.compose.foundation.lazy.itemsIndexed
 import com.cloudmusic.md3.core.model.UserProfile
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,6 +92,8 @@ fun ProfileScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val loginState by viewModel.loginState.collectAsStateWithLifecycle()
     val followListState by viewModel.followListState.collectAsStateWithLifecycle()
+    val historyState by viewModel.historyState.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerController.playerState.collectAsStateWithLifecycle()
 
     val likedPlaylist = playlists.firstOrNull { it.isLikedPlaylist }
     val otherPlaylists = playlists.filterNot { it.isLikedPlaylist }
@@ -151,9 +155,11 @@ fun ProfileScreen(
                 AccountProfileCard(
                     profile = profile!!,
                     isRefreshing = isRefreshing,
+                    historyCount = historyState.tracks.size,
                     onAvatarClick = { showAvatarMenuSheet = true },
                     onFollowsClick = { viewModel.openFollowsList() },
                     onFollowedsClick = { viewModel.openFollowedsList() },
+                    onHistoryClick = { viewModel.openHistorySheet() },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
@@ -246,6 +252,66 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    // 最近听歌历史记录弹窗
+    if (historyState.isVisible) {
+        ModalBottomSheet(onDismissRequest = { viewModel.closeHistorySheet() }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "历史记录${if (historyState.tracks.isNotEmpty()) " (${historyState.tracks.size})" else ""}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+                when {
+                    historyState.isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    historyState.tracks.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = historyState.errorMessage ?: "暂无听歌历史记录",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(460.dp)
+                        ) {
+                            itemsIndexed(historyState.tracks, key = { idx, t -> "${idx}_${t.id}" }) { idx, track ->
+                                TrackRowItem(
+                                    track = track,
+                                    index = idx,
+                                    isActive = playerState.currentTrack?.id == track.id,
+                                    onClick = { viewModel.playHistoryTrack(idx) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -447,9 +513,11 @@ private fun LoggedOutBanner(
 private fun AccountProfileCard(
     profile: UserProfile,
     isRefreshing: Boolean,
+    historyCount: Int,
     onAvatarClick: () -> Unit,
     onFollowsClick: () -> Unit,
     onFollowedsClick: () -> Unit,
+    onHistoryClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     FrostedCard(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp)) {
@@ -502,7 +570,11 @@ private fun AccountProfileCard(
                 StatCell(value = "${profile.follows}", label = "关注", onClick = onFollowsClick)
                 StatCell(value = "${profile.followeds}", label = "粉丝", onClick = onFollowedsClick)
                 StatCell(value = "Lv.${profile.level}", label = "等级")
-                StatCell(value = profile.totalListenHoursText, label = profile.listenStatLabel)
+                StatCell(
+                    value = if (historyCount > 0) "$historyCount" else "查看",
+                    label = "历史记录",
+                    onClick = onHistoryClick
+                )
             }
         }
     }

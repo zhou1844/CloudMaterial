@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
@@ -82,7 +83,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
+import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -795,6 +800,7 @@ fun PlaylistDetailScreen(
 
         // 多选模式底部批量操作胶囊栏
         if (selectionMode) {
+            val clipboard = LocalClipboardManager.current
             val selectedTracks = state.filteredTracks.filter { it.id in selectedTrackIds }
             val canDeleteOrRemove = state.isCloudDisk || (state.isOwnerPlaylist && playlistId > 0L)
             val canMove = state.isOwnerPlaylist && playlistId > 0L
@@ -809,17 +815,36 @@ fun PlaylistDetailScreen(
                     .padding(bottom = 94.dp, start = 14.dp, end = 14.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TextButton(
+                        enabled = selectedTracks.isNotEmpty(),
+                        onClick = {
+                            val copied = selectedTracks.joinToString("\n") { it.name }
+                            clipboard.setText(AnnotatedString(copied))
+                            DynamicIslandNotifier.post(
+                                title = if (selectedTracks.size == 1) "已复制歌名" else "已复制 ${selectedTracks.size} 首歌曲名",
+                                subtitle = selectedTracks.first().name,
+                                type = DynamicPillType.SUCCESS,
+                                durationMs = 1800L
+                            )
+                            selectionMode = false
+                            selectedTrackIds = emptySet()
+                        }
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("歌名")
+                    }
                     TextButton(
                         enabled = selectedTracks.isNotEmpty(),
                         onClick = { playlistPickerMode = "copy_batch" }
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("复制")
+                        Text("收藏")
                     }
                     if (canMove) {
                         TextButton(

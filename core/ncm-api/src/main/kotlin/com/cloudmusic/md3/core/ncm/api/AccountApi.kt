@@ -155,6 +155,40 @@ class AccountApi(private val client: NcmHttpClient) {
         )
     }
 
+    /** 拉取账号最近听歌历史记录（优先 /api/record/recent/song，兜底 /api/v1/play/record） */
+    suspend fun fetchRecentPlayHistory(userId: Long, limit: Int = 100): List<com.cloudmusic.md3.core.model.Track> {
+        val recentRoot = runCatching {
+            client.postEapi(
+                apiPath = "/api/record/recent/song",
+                params = mapOf("limit" to JsonPrimitive(limit)),
+                checkBusinessCode = false
+            )
+        }.getOrNull()
+        val recentTracks = recentRoot?.obj("data")?.arr("list")?.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val songObj = obj.obj("data") ?: obj.obj("song") ?: obj
+            JsonParsers.parseTrack(songObj)
+        }.orEmpty()
+        if (recentTracks.isNotEmpty()) return recentTracks
+
+        val recordRoot = runCatching {
+            client.postEapi(
+                apiPath = "/api/v1/play/record",
+                params = mapOf(
+                    "uid" to JsonPrimitive(userId),
+                    "type" to JsonPrimitive(1)
+                ),
+                checkBusinessCode = false
+            )
+        }.getOrNull()
+        val weekList = recordRoot?.arr("weekData") ?: recordRoot?.arr("allData")
+        return weekList?.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val songObj = obj.obj("song") ?: obj
+            JsonParsers.parseTrack(songObj)
+        }.orEmpty()
+    }
+
     /** 拉取歌手详情与热门单曲（含多端点兜底） */
     suspend fun fetchArtistDetail(artistId: Long): com.cloudmusic.md3.core.model.ArtistDetail {
         val primaryRoot = runCatching { client.postEapi("/api/v1/artist/$artistId") }.getOrNull()
