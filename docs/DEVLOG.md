@@ -475,5 +475,5 @@
 
 ### 14. 三级菜单全面统一 MD3 胶囊风格 + 修复拖动进度导致对方暂停与好友入房二次校准（CloudMaterial v0.1）
 - **三级弹窗统一为纯正 MD3 胶囊风格**：`QualitySelectorSheet`（选择播放音质）改为 2 列圆角胶囊网格（选中项 `primaryContainer` 高亮），`ArtistPickerSheetContent`（选择要查看的歌手）改为带圆形头像的宽松胶囊卡片，与二级菜单视觉完全一致。
-- **修复拖动进度条导致官方网易云直接暂停**：拖动进度条（含跳转高潮）改为使用 `PLAY`/`PAUSE` 当前态直接携带目标 `progress` 上报，官方端收到后直接跳转并保持播放，不再触发误暂停。
+- **修复拖动进度条导致官方网易云直接暂停**：定位到 `FullPlayerScreen` 先调用 `seekTo()` 触发 ExoPlayer 进入缓冲瞬间将 `isPlaying` 置为 `false`，随后 `reportTogetherCommand` 未显式传入 `overridePlaying` 误读为 `false` 从而向服务端发出 `PAUSE` 指令的时序 Bug；现改为在 `seekTo()` 之前抓取 `wasPlaying` 并显式携带 `overridePlaying` 与目标 `progress` 上报。
 - **修复建房等人阶段好友刚入房进度偏差**：房主检测到好友入房（人数 `1 → 2`）时在立即与 1.5 秒后两次广播当前精确进度与播放态，确保好友信令通道就绪后 100% 对齐。

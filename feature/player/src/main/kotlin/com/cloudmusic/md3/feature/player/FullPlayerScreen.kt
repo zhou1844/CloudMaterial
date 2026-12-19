@@ -490,8 +490,14 @@ fun FullPlayerScreen(
                     progressBarStyleName = userPrefs.progressBarStyle.name,
                     chorusSegments = playerState.chorusSegments,
                     onSeek = {
+                        // 必须在 seekTo 之前抓取当前播放态，避免 ExoPlayer 缓冲瞬间将 isPlaying 置为 false 导致误发 PAUSE
+                        val wasPlaying = playerState.isPlaying
                         viewModel.playerController.seekTo(it)
-                        viewModel.reportTogetherCommand("seek", overrideProgressMs = it)
+                        viewModel.reportTogetherCommand(
+                            commandType = if (wasPlaying) "PLAY" else "PAUSE",
+                            overrideProgressMs = it,
+                            overridePlaying = wasPlaying
+                        )
                     }
                 )
 
