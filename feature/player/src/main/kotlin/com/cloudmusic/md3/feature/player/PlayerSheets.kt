@@ -26,12 +26,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.People
@@ -1092,8 +1095,8 @@ internal fun ListenTogetherSheetContent(
             OutlinedTextField(
                 value = joinInput,
                 onValueChange = { joinInput = it },
-                label = { Text("或粘贴好友的一起听邀请链接 / 房间号") },
-                singleLine = true,
+                label = { Text("直接粘贴网易云一起听分享文案（可含中文）或房间号") },
+                maxLines = 3,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1108,6 +1111,102 @@ internal fun ListenTogetherSheetContent(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("加入好友房间")
+            }
+        }
+    }
+}
+
+/** 一起听共享歌单面板（支持单曲喜欢、收藏进其他歌单、切歌与移出） */
+@Composable
+internal fun TogetherSharedQueueSheetContent(
+    tracks: List<Track>,
+    activeTrackId: Long?,
+    likedTrackIds: Set<Long>,
+    onPlayTrack: (Track) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onCollectToPlaylist: (Track) -> Unit,
+    onRemoveTrack: (Track) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.72f)
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 24.dp)
+    ) {
+        Text(
+            text = "当前正在一起听 (${tracks.size})",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+        Text(
+            text = "点击歌曲同步切歌，可在外部歌单点「⋮」继续往一起听列表点歌",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+        )
+        Spacer(Modifier.height(6.dp))
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            itemsIndexed(tracks, key = { idx, t -> "${idx}_${t.id}" }) { _, track ->
+                val isCurrent = track.id == activeTrackId
+                val isLiked = likedTrackIds.contains(track.id) || track.isLiked
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            else Color.Transparent
+                        )
+                        .clickable { onPlayTrack(track) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = track.artistText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    // 单独按钮：喜欢
+                    IconButton(onClick = { onToggleLike(track) }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "喜欢",
+                            tint = if (isLiked) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    // 单独按钮：收藏进其他歌单
+                    IconButton(onClick = { onCollectToPlaylist(track) }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            contentDescription = "收藏到歌单",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    // 单独按钮：移出一起听歌单
+                    IconButton(onClick = { onRemoveTrack(track) }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "移出一起听",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }

@@ -423,3 +423,9 @@
 - **修复顶部音质徽章误报 HQ**：`SongAndLyricApi` 修复服务端返回空 `level` 导致错误回落 `EXHIGH(HQ)` 的问题，按 `level` + 码率/FLAC 格式精准识别真实音质；顶部音质徽章点击直接切换音质，二级菜单同步新增「切换播放音质」入口。
 - **重排播放页一级操作栏**：移除底部音质按钮，均衡器（EQ）左移至第 4 格，第 5 格新增「分享」按钮，一键生成网易云官方单曲分享链接并调用系统分享。
 - **接入网易云官方「一起听」协议**：新增 `ListenTogetherApi`（`/api/listen/together/room/create`、`room/check`、`status/get`、`play/info/get`、`heartbeat`、`play/command/report`、`sync/list/command/report`、`end/v2`），支持创建房间生成与官方 App 互通的邀请链接、粘贴链接/房间号加入、双人头像显示、双向切歌/暂停/进度实时同步与结束房间。
+
+### 9. 完整版「一起听」双人耳机头图、共享点歌歌单与带中文链接解析（CloudMaterial v0.1）
+- **修复加入他人房间看不到对方**：`ListenTogetherApi` 补齐正式入房接口 `/api/listen/together/accept` 与 `/api/listen/together/room/info/get` 成员补全，无论建房还是受邀加入均可完整展示双人头像与在线状态。
+- **支持粘贴含中文的分享文案与短链**：`resolveRoomFromShareText()` 自动剥离中文文本、提取 URL（兼容 163cn.tv 短链自动重定向）并解析 `roomId` / `inviterId`。
+- **全局单例 `ListenTogetherManager`**：跨页面共享一起听房间与共同歌单，支持 2.5s 心跳与双向同步（切歌、暂停、进度、共享歌单 `/api/listen/together/sync/playlist/get` 与 `sync/list/command/report`）。
+- **播放页「双人头像 + 耳机连线」头图 & 共同歌单**：播放页顶部展示双人头像通过耳机弧线相连的视觉头图；队列面板自动切换为「当前正在一起听」共同歌单，每首歌自带独立的❤️喜欢、➕收藏进其他歌单与✕移出按钮；外部歌单/云盘 `⋮` 菜单新增「添加到一起听歌单」。

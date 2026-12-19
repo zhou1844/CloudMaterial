@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -81,6 +83,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
@@ -124,6 +129,7 @@ fun FullPlayerScreen(
     val artistAvatars by viewModel.artistAvatars.collectAsStateWithLifecycle()
     val userCreatedPlaylists by viewModel.userCreatedPlaylists.collectAsStateWithLifecycle()
     val togetherRoom by viewModel.togetherRoom.collectAsStateWithLifecycle()
+    val togetherSharedQueue by viewModel.togetherSharedQueue.collectAsStateWithLifecycle()
     val isTogetherBusy by viewModel.isTogetherBusy.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
 
@@ -148,6 +154,7 @@ fun FullPlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showArtistPicker by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var pendingAddToPlaylistTrack by remember { mutableStateOf<com.cloudmusic.md3.core.model.Track?>(null) }
     var showTogetherSheet by remember { mutableStateOf(false) }
 
     val track = playerState.currentTrack
@@ -272,6 +279,14 @@ fun FullPlayerScreen(
                             modifier = Modifier.size(28.dp)
                         )
                     }
+                }
+
+                // 一起听模式：封面/歌词上方展示双人头像 + 耳机连线视觉头（参考官方一起听）
+                togetherRoom?.let { activeRoom ->
+                    TogetherAvatarsHeader(
+                        room = activeRoom,
+                        onClick = { showTogetherSheet = true }
+                    )
                 }
 
                 // 主舞台：大封面与左上角小封面+歌词共享元素切换
@@ -579,14 +594,23 @@ fun FullPlayerScreen(
         }
     }
 
-    // 长按红心：添加到指定歌单弹窗
-    if (showAddToPlaylistSheet) {
-        ModalBottomSheet(onDismissRequest = { showAddToPlaylistSheet = false }) {
+    // 长按红心 / 一起听共同歌单收藏：添加到指定歌单弹窗
+    if (showAddToPlaylistSheet || pendingAddToPlaylistTrack != null) {
+        val targetTrack = pendingAddToPlaylistTrack
+        ModalBottomSheet(onDismissRequest = {
+            showAddToPlaylistSheet = false
+            pendingAddToPlaylistTrack = null
+        }) {
             AddToPlaylistSheetContent(
                 playlists = userCreatedPlaylists,
                 onSelectPlaylist = { playlist ->
                     showAddToPlaylistSheet = false
-                    viewModel.addCurrentTrackToPlaylist(playlist)
+                    pendingAddToPlaylistTrack = null
+                    if (targetTrack != null) {
+                        viewModel.addTrackToPlaylist(playlist, targetTrack)
+                    } else {
+                        viewModel.addCurrentTrackToPlaylist(playlist)
+                    }
                 }
             )
         }
@@ -765,16 +789,146 @@ fun FullPlayerScreen(
         }
     }
 
-    // 播放队列弹窗
+    // 播放队列弹窗（一起听模式下自动展示双方共同歌单，带独立喜欢/收藏/移出按钮）
     if (showQueueSheet) {
         ModalBottomSheet(onDismissRequest = { showQueueSheet = false }) {
-            QueueSheetContent(
-                queue = playerState.queue,
-                currentIndex = playerState.currentIndex,
-                onSelectIndex = { idx ->
-                    viewModel.playerController.playTracks(playerState.queue, idx)
-                    showQueueSheet = false
+            if (togetherRoom != null) {
+                TogetherSharedQueueSheetContent(
+                    tracks = togetherSharedQueue.ifEmpty { playerState.queue },
+                    activeTrackId = playerState.currentTrack?.id,
+                    likedTrackIds = likedIds,
+                    onPlayTrack = { selected ->
+                        viewModel.playTogetherSharedTrack(selected)
+                        showQueueSheet = false
+                    },
+                    onToggleLike = { viewModel.toggleLikeForTrack(it) },
+                    onCollectToPlaylist = {
+                        showQueueSheet = false
+                        pendingAddToPlaylistTrack = it
+                    },
+                    onRemoveTrack = { viewModel.removeTogetherSharedTrack(it.id) }
+                )
+            } else {
+                QueueSheetContent(
+                    queue = playerState.queue,
+                    currentIndex = playerState.currentIndex,
+                    onSelectIndex = { idx ->
+                        viewModel.playerController.playTracks(playerState.queue, idx)
+                        showQueueSheet = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** 一起听顶部双人头像 + 耳机线连接视觉组件 */
+@Composable
+private fun TogetherAvatarsHeader(
+    room: com.cloudmusic.md3.core.model.ListenTogetherRoom,
+    onClick: () -> Unit
+) {
+    val leftMember = room.members.getOrNull(0)
+    val rightMember = room.members.getOrNull(1)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(top = 4.dp, bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .width(126.dp)
+                .height(52.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            // 底部耳机连线弧线
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val leftX = size.width * 0.24f
+                val rightX = size.width * 0.76f
+                val startY = size.height * 0.56f
+                val bottomY = size.height * 0.96f
+                val path = Path().apply {
+                    moveTo(leftX, startY)
+                    cubicTo(
+                        leftX - 8.dp.toPx(), bottomY,
+                        size.width * 0.42f, bottomY,
+                        size.width * 0.5f, bottomY * 0.92f
+                    )
+                    cubicTo(
+                        size.width * 0.58f, bottomY,
+                        rightX + 8.dp.toPx(), bottomY,
+                        rightX, startY
+                    )
                 }
+                drawPath(
+                    path = path,
+                    color = Color.White.copy(alpha = 0.55f),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TogetherAvatarCircle(
+                    avatarUrl = leftMember?.avatarUrl,
+                    contentDesc = leftMember?.nickname ?: "我"
+                )
+                TogetherAvatarCircle(
+                    avatarUrl = rightMember?.avatarUrl,
+                    contentDesc = rightMember?.nickname ?: "等待好友"
+                )
+            }
+        }
+        val statusText = when {
+            rightMember != null && room.matchedDurationSec >= 60 ->
+                "与 ${rightMember.nickname} 一起听了 ${room.matchedDurationSec / 60} 分钟"
+            rightMember != null ->
+                "正在与 ${rightMember.nickname} 一起听"
+            else ->
+                "等待好友加入中...（点击分享邀请）"
+        }
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.78f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun TogetherAvatarCircle(
+    avatarUrl: String?,
+    contentDesc: String
+) {
+    if (!avatarUrl.isNullOrBlank()) {
+        AsyncImage(
+            model = sizedNcmImageUrl(avatarUrl, 160),
+            contentDescription = contentDesc,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Person,
+                contentDescription = contentDesc,
+                tint = Color.White.copy(alpha = 0.65f),
+                modifier = Modifier.size(22.dp)
             )
         }
     }

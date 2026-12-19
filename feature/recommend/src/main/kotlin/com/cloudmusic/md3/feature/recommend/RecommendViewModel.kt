@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cloudmusic.md3.core.audio.ListenTogetherManager
 import com.cloudmusic.md3.core.audio.PlayerController
 import com.cloudmusic.md3.core.database.dao.AccountDao
 import com.cloudmusic.md3.core.datastore.UserPreferencesRepository
@@ -175,11 +176,25 @@ class PlaylistDetailViewModel @Inject constructor(
     private val accountDao: AccountDao,
     private val prefsRepo: UserPreferencesRepository,
     private val downloadManager: MediaDownloadManager,
+    private val listenTogetherManager: ListenTogetherManager,
     val playerController: PlayerController
 ) : ViewModel() {
     private val log = CloudLogger.tagged("feature:playlist-detail")
     private val _uiState = MutableStateFlow(PlaylistDetailUiState())
     val uiState: StateFlow<PlaylistDetailUiState> = _uiState.asStateFlow()
+
+    val isInTogetherRoom: StateFlow<Boolean> = listenTogetherManager.room
+        .map { it != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** 将歌曲点歌加入当前「一起听」共同歌单 */
+    fun addTrackToListenTogether(track: Track) {
+        if (listenTogetherManager.addTrackToSharedQueue(track)) {
+            DynamicIslandNotifier.post("已添加到一起听歌单", track.name, DynamicPillType.SUCCESS, durationMs = 2200L)
+        } else {
+            DynamicIslandNotifier.post("当前未开启一起听", type = DynamicPillType.ERROR)
+        }
+    }
 
     /** 当前用户自建歌单列表（供复制/移动到歌单使用） */
     @OptIn(ExperimentalCoroutinesApi::class)

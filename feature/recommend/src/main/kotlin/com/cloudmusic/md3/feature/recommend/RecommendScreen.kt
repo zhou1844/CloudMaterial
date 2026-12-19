@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -399,6 +400,7 @@ fun PlaylistDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val playerState by viewModel.playerController.playerState.collectAsStateWithLifecycle()
     val userCreatedPlaylists by viewModel.userCreatedPlaylists.collectAsStateWithLifecycle()
+    val isInTogetherRoom by viewModel.isInTogetherRoom.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
 
     var showSearchBar by remember { mutableStateOf(false) }
@@ -880,6 +882,31 @@ fun PlaylistDetailScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
+                if (isInTogetherRoom) {
+                    ListItem(
+                        leadingContent = {
+                            Icon(
+                                Icons.Rounded.People,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = "添加到一起听歌单",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        supportingContent = { Text("同步加入双人当前一起听待播列表") },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                activeMoreTrack = null
+                                viewModel.addTrackToListenTogether(track)
+                            }
+                    )
+                }
                 if (validArtists.isNotEmpty()) {
                     ListItem(
                         leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
