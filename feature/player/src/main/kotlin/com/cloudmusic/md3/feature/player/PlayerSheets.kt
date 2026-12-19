@@ -1010,12 +1010,23 @@ internal fun SleepTimerSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 rowItems.forEach { min ->
-                    Md3MenuCapsule(
-                        icon = Icons.Rounded.Timer,
-                        label = "${min} 分钟",
-                        onClick = { onSelectMinutes(min) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable { onSelectMinutes(min) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${min} 分钟",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
