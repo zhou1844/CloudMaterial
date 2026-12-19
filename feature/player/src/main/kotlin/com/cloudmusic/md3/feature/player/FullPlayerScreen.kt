@@ -99,6 +99,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -347,9 +348,9 @@ fun FullPlayerScreen(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
                                     ) { showLyrics = true },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
+                                Spacer(Modifier.weight(0.85f))
                                 AsyncImage(
                                     model = coverImageModel,
                                     contentDescription = track.name,
@@ -430,19 +431,20 @@ fun FullPlayerScreen(
                                             .padding(vertical = 2.dp, horizontal = 2.dp)
                                     )
                                 }
-                                Spacer(Modifier.height(16.dp))
-                                // 封面页实时单句歌词预览（当前句 + 翻译），点击仍进入完整歌词页
+                                // 封面页实时单句歌词预览：置于歌手与操作栏之间靠下居中位置
                                 val activeCoverLine = remember(lyrics, playerState.positionMs) {
                                     lyrics?.let { doc ->
                                         val idx = doc.activeIndexAt(playerState.positionMs)
                                         if (idx >= 0) doc.lines.getOrNull(idx) else doc.lines.firstOrNull()
                                     }
                                 }
+                                Spacer(Modifier.weight(0.75f))
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp),
-                                    contentAlignment = Alignment.CenterStart
+                                        .height(48.dp)
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     AnimatedContent(
                                         targetState = activeCoverLine,
@@ -450,11 +452,15 @@ fun FullPlayerScreen(
                                         label = "coverSingleLyricLine"
                                     ) { line ->
                                         if (line != null && line.text.isNotBlank()) {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
                                                 Text(
                                                     text = line.text,
                                                     style = MaterialTheme.typography.bodyLarge,
                                                     color = Color.White.copy(alpha = 0.90f),
+                                                    textAlign = TextAlign.Center,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -465,6 +471,7 @@ fun FullPlayerScreen(
                                                         text = trans,
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = Color.White.copy(alpha = 0.62f),
+                                                        textAlign = TextAlign.Center,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -473,6 +480,7 @@ fun FullPlayerScreen(
                                         }
                                     }
                                 }
+                                Spacer(Modifier.weight(0.35f))
                             }
                         } else {
                             // 歌词模式：左上角持久小封面 + 同步逐字歌词
