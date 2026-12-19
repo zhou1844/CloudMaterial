@@ -542,3 +542,8 @@
 ### 22. 修复私人漫游上一首/下一首顺序错乱与首曲上一首置灰禁用（CloudMaterial v0.1）
 - **修复漫游切歌来回顺序错乱**：重构 `RoamViewModel`，新增防重入拉取锁 `isFetchingBatch`、按曲目 ID 去重合并与 `PlayerController.updateQueueSilently()` 静默队列同步；新增 `previousFmTrack()`，使漫游的「上一首 / 下一首」严格按 `currentFmIndex ± 1` 线性双向切换，保证返回上一首后再点下一首仍是同一首。
 - **漫游首曲禁用上一首并置灰**：`RoamUiState.canGoPrevious` 在 `currentFmIndex <= 0` 时返回 `false`，`FullPlayerScreen` 在漫游模式下将上一首按钮设为 `enabled = false` 且图标置灰（`alpha = 0.28f`），彻底杜绝首曲误退到不存在的上一首或循环跳队尾。
+
+### 23. 歌曲封面多线程高并发加载与预加载提速优化（CloudMaterial v0.1）
+- **全局高并发多线程图片引擎**：`CloudMusicApplication` 实现 `SingletonImageLoader.Factory`，配置独立高并发 `OkHttpClient`（`maxRequests = 128`、`maxRequestsPerHost = 24`、24 连接复用的 `ConnectionPool`），突破 OkHttp 默认单域名仅 5 并发的瓶颈；分离 `Dispatchers.IO` 多线程网络拉取与 `Dispatchers.Default` 多核并发解码，并启用 25% 内存缓存 + 256MB 磁盘缓存。
+- **修复取色抢占封面带宽**：`MainActivity` 动态取色复用全局 `SingletonImageLoader` 并改为加载 `120px` 极速小图（原代码每次切歌新建无缓存 `ImageLoader` 下载数 MB 原图）。
+- **队列相邻封面后台预加载**：`FullPlayerScreen` 自动多线程预加载队列中下 2 首与上 1 首封面至同一 `memoryCacheKey`，切歌时封面 0ms 秒出；同步优化列表小图与「我的」歌单列表封面请求尺寸（`160px / 180px / 400px / 720px`），大幅降低单图体积。

@@ -255,7 +255,7 @@ fun ProfileScreen(
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         AsyncImage(
-                            model = pl.coverUrl,
+                            model = com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl(pl.coverUrl, 180) ?: pl.coverUrl,
                             contentDescription = pl.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.matchParentSize()

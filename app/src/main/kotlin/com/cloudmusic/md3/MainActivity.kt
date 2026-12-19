@@ -34,12 +34,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl
 import com.cloudmusic.md3.core.audio.PlayerController
 import com.cloudmusic.md3.core.datastore.ThemeMode
 import com.cloudmusic.md3.core.datastore.UserPreferences
@@ -103,9 +104,11 @@ class MainActivity : ComponentActivity() {
                 }
                 albumPalette = withContext(Dispatchers.IO) {
                     runCatching {
-                        val loader = ImageLoader(this@MainActivity)
+                        val loader = SingletonImageLoader.get(this@MainActivity)
+                        val tinyUrl = sizedNcmImageUrl(coverUrl, 120) ?: coverUrl
                         val req = ImageRequest.Builder(this@MainActivity)
-                            .data(coverUrl)
+                            .data(tinyUrl)
+                            .size(120)
                             .allowHardware(false)
                             .build()
                         val result = loader.execute(req)

@@ -285,6 +285,30 @@ fun FullPlayerScreen(
                     )
                 }
 
+                // 后台多线程预加载相邻曲目封面（下 2 首 + 上 1 首），切歌瞬间 0ms 命中缓存
+                LaunchedEffect(playerState.currentIndex, playerState.queue) {
+                    val queue = playerState.queue
+                    if (queue.size <= 1) return@LaunchedEffect
+                    val loader = coil3.SingletonImageLoader.get(context)
+                    val cur = playerState.currentIndex
+                    listOf(cur + 1, cur + 2, cur - 1)
+                        .distinct()
+                        .filter { it in queue.indices && it != cur }
+                        .forEach { idx ->
+                            val neighbor = queue[idx]
+                            val url = sizedNcmImageUrl(neighbor.coverUrl, 720) ?: neighbor.coverUrl
+                            if (!url.isNullOrBlank()) {
+                                val key = "player_cover_${neighbor.id}_hd"
+                                loader.enqueue(
+                                    ImageRequest.Builder(context)
+                                        .data(url)
+                                        .memoryCacheKey(key)
+                                        .build()
+                                )
+                            }
+                        }
+                }
+
                 // 统一大封面与歌词左上角小封面的内存缓存请求（同 Key 零重下，且 CDN 参数失败自动回退原图 URL）
                 var useRawCoverFallback by remember(track.id, track.coverUrl) { mutableStateOf(false) }
                 val coverCacheKey = "player_cover_${track.id}_${if (useRawCoverFallback) "raw" else "hd"}"
@@ -292,7 +316,7 @@ fun FullPlayerScreen(
                     val targetUrl = if (useRawCoverFallback) {
                         track.coverUrl?.replaceFirst("http://", "https://")
                     } else {
-                        sizedNcmImageUrl(track.coverUrl, 800) ?: track.coverUrl
+                        sizedNcmImageUrl(track.coverUrl, 720) ?: track.coverUrl
                     }
                     ImageRequest.Builder(context)
                         .data(targetUrl)

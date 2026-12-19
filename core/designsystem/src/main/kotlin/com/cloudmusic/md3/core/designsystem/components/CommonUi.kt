@@ -209,7 +209,7 @@ fun TrackRowItem(
         val ctx = LocalContext.current
         AsyncImage(
             model = ImageRequest.Builder(ctx)
-                .data(sizedNcmImageUrl(track.coverUrl, 240))
+                .data(sizedNcmImageUrl(track.coverUrl, 160))
                 .crossfade(true)
                 .build(),
             contentDescription = track.name,
@@ -281,7 +281,7 @@ fun PlaylistCoverCard(
             val ctx = LocalContext.current
             AsyncImage(
                 model = ImageRequest.Builder(ctx)
-                    .data(sizedNcmImageUrl(playlist.coverUrl, 600))
+                    .data(sizedNcmImageUrl(playlist.coverUrl, 400))
                     .crossfade(true)
                     .build(),
                 contentDescription = playlist.name,
