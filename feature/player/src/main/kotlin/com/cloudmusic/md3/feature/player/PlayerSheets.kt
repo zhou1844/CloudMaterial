@@ -1401,13 +1401,10 @@ internal fun ListenTogetherSheetContent(
     room: com.cloudmusic.md3.core.model.ListenTogetherRoom?,
     isBusy: Boolean,
     onCreateRoom: () -> Unit,
-    onJoinRoom: (String) -> Unit,
     onEndRoom: () -> Unit,
     onCopyShareUrl: (String) -> Unit,
     onSystemShareUrl: (String) -> Unit
 ) {
-    var joinInput by remember { mutableStateOf("") }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1486,7 +1483,7 @@ internal fun ListenTogetherSheetContent(
             }
         } else {
             Text(
-                text = "创建官方房间后，好友在网易云音乐 App 点开邀请链接即可与你实时同步切歌、暂停与播放进度。",
+                text = "创建官方房间后，好友在网易云音乐 App 点开邀请链接即可与你实时同步切歌、暂停与播放进度。如需加入好友房间，可在「我的」页面右上角输入链接进入。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1499,27 +1496,6 @@ internal fun ListenTogetherSheetContent(
                 Icon(Icons.Rounded.People, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (isBusy) "正在连接..." else "创建一起听房间")
-            }
-            Spacer(Modifier.height(4.dp))
-            OutlinedTextField(
-                value = joinInput,
-                onValueChange = { joinInput = it },
-                label = { Text("直接粘贴网易云一起听分享文案（可含中文）或房间号") },
-                maxLines = 3,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedButton(
-                onClick = {
-                    val v = joinInput
-                    joinInput = ""
-                    onJoinRoom(v)
-                },
-                enabled = joinInput.isNotBlank() && !isBusy,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("加入好友房间")
             }
         }
     }

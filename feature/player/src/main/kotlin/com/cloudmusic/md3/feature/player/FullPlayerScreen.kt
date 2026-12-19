@@ -430,6 +430,49 @@ fun FullPlayerScreen(
                                             .padding(vertical = 2.dp, horizontal = 2.dp)
                                     )
                                 }
+                                Spacer(Modifier.height(16.dp))
+                                // 封面页实时单句歌词预览（当前句 + 翻译），点击仍进入完整歌词页
+                                val activeCoverLine = remember(lyrics, playerState.positionMs) {
+                                    lyrics?.let { doc ->
+                                        val idx = doc.activeIndexAt(playerState.positionMs)
+                                        if (idx >= 0) doc.lines.getOrNull(idx) else doc.lines.firstOrNull()
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    AnimatedContent(
+                                        targetState = activeCoverLine,
+                                        transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                                        label = "coverSingleLyricLine"
+                                    ) { line ->
+                                        if (line != null && line.text.isNotBlank()) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Text(
+                                                    text = line.text,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = Color.White.copy(alpha = 0.90f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val trans = line.translatedText?.takeIf { it.isNotBlank() }
+                                                if (trans != null) {
+                                                    Spacer(Modifier.height(2.dp))
+                                                    Text(
+                                                        text = trans,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color.White.copy(alpha = 0.62f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             // 歌词模式：左上角持久小封面 + 同步逐字歌词
@@ -486,14 +529,17 @@ fun FullPlayerScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    // Inline Lyric Display Toggles: Romanization (音) & Translation (译)
+                                    // 仅日语/粤语且存在注音时显示「音」按钮
+                                    val showRomanizeToggle = remember(lyrics) { isJapaneseOrCantoneseLyrics(lyrics) }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        LyricTogglePill(
-                                            label = "音",
-                                            active = userPrefs.showRomanizedLyrics,
-                                            available = lyrics?.hasRomanization == true,
-                                            onClick = { viewModel.toggleRomanizedLyrics() }
-                                        )
+                                        if (showRomanizeToggle) {
+                                            LyricTogglePill(
+                                                label = "音",
+                                                active = userPrefs.showRomanizedLyrics,
+                                                available = true,
+                                                onClick = { viewModel.toggleRomanizedLyrics() }
+                                            )
+                                        }
                                         if (lyrics?.hasTranslation == true) {
                                             LyricTogglePill(
                                                 label = "译",
@@ -506,10 +552,11 @@ fun FullPlayerScreen(
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 val lyricsInteractive = showLyrics && !transition.isRunning
+                                val allowRomanized = remember(lyrics) { isJapaneseOrCantoneseLyrics(lyrics) }
                                 SynchronizedLyricsView(
                                     lyricDocument = lyrics,
                                     positionMs = playerState.positionMs,
-                                    showRomanized = userPrefs.showRomanizedLyrics,
+                                    showRomanized = allowRomanized && userPrefs.showRomanizedLyrics,
                                     showTranslated = userPrefs.showTranslatedLyrics,
                                     seekEnabled = lyricsInteractive,
                                     onSeekToLine = { if (lyricsInteractive) viewModel.playerController.seekTo(it) },
@@ -902,7 +949,6 @@ fun FullPlayerScreen(
                 room = togetherRoom,
                 isBusy = isTogetherBusy,
                 onCreateRoom = { viewModel.createListenTogetherRoom() },
-                onJoinRoom = { viewModel.joinListenTogetherRoom(it) },
                 onEndRoom = {
                     viewModel.endListenTogetherRoom()
                     showTogetherSheet = false
@@ -1377,4 +1423,25 @@ private fun formatTimeMs(ms: Long): String {
     val min = totalSec / 60
     val sec = totalSec % 60
     return "%02d:%02d".format(min, sec)
+}
+
+private val KANA_REGEX = Regex("[\\u3040-\\u30FF]")
+private val CANTONESE_CHAR_REGEX = Regex("[嘅喺唔咗啲佢嘢咁係冇嚟睇畀諗搵邊嗰乜嘢]")
+private val JYUTPING_TONE_REGEX = Regex("\\b[a-zA-Z]+[1-6]\\b")
+
+/** 判断歌词是否为日语或粤语（仅日语/粤语且带注音时展示「音」按钮） */
+private fun isJapaneseOrCantoneseLyrics(doc: LyricDocument?): Boolean {
+    if (doc == null || !doc.hasRomanization) return false
+    val sampleLines = doc.lines.take(45)
+    if (sampleLines.none { !it.romanizedText.isNullOrBlank() }) return false
+    // 1. 日语判定：含平假名或片假名
+    if (sampleLines.any { KANA_REGEX.containsMatchIn(it.text) }) return true
+    // 2. 粤语判定：含粤语特有高频字或粤拼数字声调（如 nei5 hou2）
+    val cantoneseCharHits = sampleLines.count { CANTONESE_CHAR_REGEX.containsMatchIn(it.text) }
+    if (cantoneseCharHits >= 2) return true
+    val jyutpingHits = sampleLines.count { line ->
+        val roma = line.romanizedText ?: return@count false
+        JYUTPING_TONE_REGEX.containsMatchIn(roma)
+    }
+    return jyutpingHits >= 2
 }

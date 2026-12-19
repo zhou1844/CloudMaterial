@@ -205,7 +205,8 @@ fun CloudMusicAppRoot(
                         onOpenDownloads = { navController.navigate(ROUTE_DOWNLOADS) },
                         onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
                         onOpenDevTools = { navController.navigate(ROUTE_DEVTOOLS) },
-                        onOpenUserProfile = ::openUser
+                        onOpenUserProfile = ::openUser,
+                        onOpenPlayer = { showFullPlayer = true }
                     )
                 }
 

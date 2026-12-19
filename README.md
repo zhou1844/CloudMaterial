@@ -8,7 +8,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Media3](https://img.shields.io/badge/Media3-ExoPlayer-FF6F00?style=flat-square)](https://developer.android.com/media/media3)
-[![Version](https://img.shields.io/badge/Version-v0.1-informational?style=flat-square)](https://github.com/zhou1844/CloudMaterial)
+[![Version](https://img.shields.io/badge/Version-v0.2-informational?style=flat-square)](https://github.com/zhou1844/CloudMaterial)
 
 </div>
 
@@ -44,7 +44,7 @@
     <td align="center" width="50%" colspan="1">
       <img src="docs/screenshots/comments.png" alt="评论区" width="240" /><br />
       <b>评论区与楼中楼</b><br />
-      <sub>最热/最新排序 · 点赞与发表评论</sub>
+      <sub>最热/最新排序 · 原地展开回复 · 点赞与发表评论</sub>
     </td>
     <td align="center" width="50%" colspan="2">
       <img src="docs/screenshots/listen_together.jpg" alt="一起听" width="240" /><br />
@@ -58,14 +58,28 @@
 
 ## 核心特性
 
+- **纯正 Material Design 3 & 动态取色**
+  - 支持基于专辑封面动态取色与自定义主题色，全局粗体排版与 MD3 胶囊风格菜单。
+  - 顶部灵动岛胶囊式通知（下载、上传、收藏、操作反馈统一由顶部优雅弹出）。
+  - 可自定义开屏图片、进度条样式（支持实时预览）与音频焦点共存模式。
+
+- **沉浸式播放与逐字歌词**
+  - 基于 AndroidX Media3 / ExoPlayer，支持标准、极高、无损、Hi-Res 等多档音质切换与通知栏媒体控制。
+  - 点击封面平滑切换至逐字高亮歌词视图，支持双语翻译与日语/粤语注音切换。
+  - 内置 10 段均衡器、预设音效、媒体音量面板与高潮点定位跳转。
+
 - **网易云官方「一起听」互通**
   - 原生对接网易云一起听房间协议，支持创建房间、解析中文分享口令加入对方房间。
-  - 实时双向同步切歌、播放/暂停与进度，支持专属共享歌单点歌。
+  - 实时双向同步切歌、播放/暂停与进度，支持专属共享歌单点歌及「根据共同喜好推荐 (+10 首)」。
 
 - **完整账户、歌单与网盘管理**
   - 支持二维码与账号登录，持久化同步黑胶 VIP 标识、等级、关注/粉丝列表、自建与收藏歌单。
   - 支持新建歌单（可裁剪上传封面、设置公开/私密）、封面左上角公开/私密角标、删除歌单、长按多选批量移动/收藏/下载/移出。
   - 支持音乐网盘浏览、容量展示、合规单曲上传与删除，以及本机离线听歌历史与带离线歌词的本地下载。
+
+- **丝滑评论区与主页浏览**
+  - 评论区采用原生内嵌手势容器，支持最热/最新切换、原地展开楼中楼回复、点赞、发表/回复评论。
+  - 支持点击头像或歌手查看用户主页、歌手主页（热门单曲与专辑平滑切换）以及歌单内实时搜索与筛选。
 
 ---
 

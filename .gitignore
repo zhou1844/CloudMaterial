@@ -12,3 +12,4 @@ captures/
 *.keystore
 *.jks
 logs/
+docs/DEVLOG.md

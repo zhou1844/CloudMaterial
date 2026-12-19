@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cloudmusic.md3.core.audio.ListenTogetherManager
 import com.cloudmusic.md3.core.audio.PlayerController
 import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
 import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
@@ -62,6 +63,7 @@ class ProfileViewModel @Inject constructor(
     private val accountRepo: AccountRepository,
     private val accountDao: com.cloudmusic.md3.core.database.dao.AccountDao,
     private val downloadManager: MediaDownloadManager,
+    private val listenTogetherManager: ListenTogetherManager,
     val playerController: PlayerController
 ) : ViewModel() {
     private val log = CloudLogger.tagged("feature:profile")
@@ -84,6 +86,42 @@ class ProfileViewModel @Inject constructor(
 
     private val _followListState = MutableStateFlow(FollowListUiState())
     val followListState: StateFlow<FollowListUiState> = _followListState.asStateFlow()
+
+    private val _isJoiningTogether = MutableStateFlow(false)
+    val isJoiningTogether: StateFlow<Boolean> = _isJoiningTogether.asStateFlow()
+
+    /** 通过分享链接（支持带中文口令）或房间号加入好友一起听房间 */
+    fun joinListenTogetherByLink(rawInput: String, onJoined: () -> Unit = {}) {
+        val text = rawInput.trim()
+        if (text.isEmpty() || _isJoiningTogether.value) return
+        if (!ncmClient.isLoggedIn) {
+            DynamicIslandNotifier.post("请先登录账号", "登录后即可加入一起听", DynamicPillType.ERROR)
+            return
+        }
+        viewModelScope.launch {
+            _isJoiningTogether.value = true
+            listenTogetherManager.joinRoomFromText(text)
+                .onSuccess { room ->
+                    DynamicIslandNotifier.post(
+                        title = "已加入一起听房间",
+                        subtitle = "房间号 ${room.roomId}",
+                        type = DynamicPillType.SUCCESS,
+                        durationMs = 2400L
+                    )
+                    onJoined()
+                }
+                .onFailure { err ->
+                    log.w("Join listen together failed: ${err.message}")
+                    DynamicIslandNotifier.post(
+                        title = "加入一起听失败",
+                        subtitle = err.message ?: "请检查链接或房间号是否有效",
+                        type = DynamicPillType.ERROR,
+                        durationMs = 3000L
+                    )
+                }
+            _isJoiningTogether.value = false
+        }
+    }
 
     /** 本机离线听歌历史记录 */
     val localPlayHistory: StateFlow<List<Track>> = playerController.playHistory

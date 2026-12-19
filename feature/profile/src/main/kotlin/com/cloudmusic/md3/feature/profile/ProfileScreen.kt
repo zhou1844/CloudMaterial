@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -89,6 +90,7 @@ fun ProfileScreen(
     onOpenSettings: () -> Unit = {},
     onOpenDevTools: () -> Unit,
     onOpenUserProfile: (Long) -> Unit = {},
+    onOpenPlayer: () -> Unit = {},
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
@@ -97,14 +99,18 @@ fun ProfileScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val loginState by viewModel.loginState.collectAsStateWithLifecycle()
     val followListState by viewModel.followListState.collectAsStateWithLifecycle()
+    val isJoiningTogether by viewModel.isJoiningTogether.collectAsStateWithLifecycle()
     val localHistory by viewModel.localPlayHistory.collectAsStateWithLifecycle()
     val playerState by viewModel.playerController.playerState.collectAsStateWithLifecycle()
 
     val likedPlaylist = playlists.firstOrNull { it.isLikedPlaylist }
     val otherPlaylists = playlists.filterNot { it.isLikedPlaylist }
+    val createdPlaylists = otherPlaylists.filter { !it.isSubscribed && it.creatorId == profile?.userId }
+    val subscribedPlaylists = otherPlaylists.filter { it.isSubscribed || it.creatorId != profile?.userId }
     var showAvatarMenuSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showJoinTogetherSheet by remember { mutableStateOf(false) }
     var pendingDeletePlaylist by remember { mutableStateOf<com.cloudmusic.md3.core.model.PlaylistSummary?>(null) }
     var pendingCropAvatarUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -140,6 +146,9 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Row {
+                        IconButton(onClick = { showJoinTogetherSheet = true }) {
+                            Icon(Icons.Rounded.Headphones, contentDescription = "输入链接加入一起听")
+                        }
                         IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Rounded.Settings, contentDescription = "设置")
                         }
@@ -234,62 +243,99 @@ fun ProfileScreen(
             item {
                 Spacer(Modifier.height(10.dp))
                 SectionHeader(
-                    title = "我的歌单",
-                    subtitle = "创建与收藏共 ${otherPlaylists.size} 个",
+                    title = "创建的歌单",
+                    subtitle = "共 ${createdPlaylists.size} 个",
                     actionText = "+ 新建歌单",
                     onActionClick = { showCreatePlaylistDialog = true }
                 )
             }
-            items(otherPlaylists, key = { it.id }) { pl ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenPlaylist(pl.id) }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        AsyncImage(
-                            model = com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl(pl.coverUrl, 180) ?: pl.coverUrl,
-                            contentDescription = pl.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.matchParentSize()
-                        )
-                        com.cloudmusic.md3.core.designsystem.components.PlaylistPrivacyBadge(
-                            isPrivate = pl.isPrivate,
-                            compact = true,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(3.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(pl.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "${pl.trackCount} 首 · ${pl.creatorName}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (!pl.isLikedPlaylist) {
-                        IconButton(onClick = { pendingDeletePlaylist = pl }) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = if (!pl.isSubscribed && pl.creatorId == profile?.userId) "删除歌单" else "取消收藏",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+            if (createdPlaylists.isEmpty()) {
+                item {
+                    Text(
+                        text = "还没有自建歌单，点击右上角「+ 新建歌单」创建一个吧",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+            } else {
+                items(createdPlaylists, key = { "created_${it.id}" }) { pl ->
+                    ProfilePlaylistRow(
+                        playlist = pl,
+                        isOwner = true,
+                        onOpen = { onOpenPlaylist(pl.id) },
+                        onDelete = { pendingDeletePlaylist = pl }
+                    )
+                }
+            }
+
+            if (subscribedPlaylists.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(14.dp))
+                    SectionHeader(
+                        title = "收藏的歌单",
+                        subtitle = "共 ${subscribedPlaylists.size} 个"
+                    )
+                }
+                items(subscribedPlaylists, key = { "subscribed_${it.id}" }) { pl ->
+                    ProfilePlaylistRow(
+                        playlist = pl,
+                        isOwner = false,
+                        onOpen = { onOpenPlaylist(pl.id) },
+                        onDelete = { pendingDeletePlaylist = pl }
+                    )
                 }
             }
         }
+        }
+    }
+
+    // 右上角入口：输入链接加入好友一起听房间
+    if (showJoinTogetherSheet) {
+        var joinInput by remember { mutableStateOf("") }
+        ModalBottomSheet(onDismissRequest = { showJoinTogetherSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "加入好友一起听",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "直接粘贴网易云一起听分享文案（可含中文）或房间号，将自动提取链接并同步进入播放页。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = joinInput,
+                    onValueChange = { joinInput = it },
+                    label = { Text("分享链接或房间号") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        val input = joinInput
+                        viewModel.joinListenTogetherByLink(input) {
+                            showJoinTogetherSheet = false
+                            onOpenPlayer()
+                        }
+                    },
+                    enabled = joinInput.isNotBlank() && !isJoiningTogether,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isJoiningTogether) "正在加入房间..." else "加入一起听")
+                }
+            }
         }
     }
 
@@ -825,6 +871,69 @@ private fun LoginSheetContent(
         state.message?.let { msg ->
             Spacer(Modifier.height(10.dp))
             Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun ProfilePlaylistRow(
+    playlist: com.cloudmusic.md3.core.model.PlaylistSummary,
+    isOwner: Boolean,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            AsyncImage(
+                model = com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl(playlist.coverUrl, 180) ?: playlist.coverUrl,
+                contentDescription = playlist.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            com.cloudmusic.md3.core.designsystem.components.PlaylistPrivacyBadge(
+                isPrivate = playlist.isPrivate,
+                compact = true,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(3.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (isOwner) "${playlist.trackCount} 首" else "${playlist.trackCount} 首 · ${playlist.creatorName}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!playlist.isLikedPlaylist) {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = if (isOwner) "删除歌单" else "取消收藏",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

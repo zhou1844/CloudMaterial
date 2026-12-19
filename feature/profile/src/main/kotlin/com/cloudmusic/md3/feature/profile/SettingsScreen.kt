@@ -526,7 +526,7 @@ fun SettingsScreen(
                     )
                     ListItem(
                         headlineContent = { Text("关于 CloudMaterial") },
-                        supportingContent = { Text("v0.1 · Pure Material Design 3 (Material You)") }
+                        supportingContent = { Text("v0.2 · Pure Material Design 3 (Material You)") }
                     )
                 }
             }
