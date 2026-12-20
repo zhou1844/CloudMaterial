@@ -51,6 +51,7 @@ import com.cloudmusic.md3.feature.profile.UserDetailScreen
 import com.cloudmusic.md3.feature.recommend.PlaylistDetailScreen
 import com.cloudmusic.md3.feature.recommend.RecommendScreen
 import com.cloudmusic.md3.feature.roam.RoamViewModel
+import com.cloudmusic.md3.feature.search.RecognizeScreen
 import com.cloudmusic.md3.feature.search.SearchScreen
 import com.cloudmusic.md3.navigation.TopLevelDestination
 
@@ -61,6 +62,7 @@ private const val ROUTE_USER_DETAIL = "user/{userId}"
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_DEVTOOLS = "devtools"
+private const val ROUTE_RECOGNIZE = "recognize"
 
 private fun isZoomRoute(route: String?): Boolean =
     route != null && (route.startsWith("playlist/") || route.startsWith("album/"))
@@ -164,7 +166,20 @@ fun CloudMusicAppRoot(
                         onOpenPlaylist = ::openPlaylist,
                         onOpenArtist = ::openArtist,
                         onOpenAlbum = ::openAlbum,
-                        onOpenUserProfile = ::openUser
+                        onOpenUserProfile = ::openUser,
+                        onOpenRecognize = { navController.navigate(ROUTE_RECOGNIZE) }
+                    )
+                }
+                composable(
+                    route = ROUTE_RECOGNIZE,
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    exitTransition = { motion.backgroundExitTransition(preferZoom = false) },
+                    popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) {
+                    RecognizeScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenPlayer = { showFullPlayer = true }
                     )
                 }
                 composable(TopLevelDestination.ROAM.route) {
