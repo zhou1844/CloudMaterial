@@ -47,8 +47,10 @@ import com.cloudmusic.md3.core.datastore.UserPreferences
 import com.cloudmusic.md3.core.datastore.UserPreferencesRepository
 import com.cloudmusic.md3.core.designsystem.motion.MotionConfig
 import com.cloudmusic.md3.core.designsystem.theme.AlbumPalette
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.toArgb
 import com.cloudmusic.md3.core.audio.DesktopLyricsOverlayManager
+import com.cloudmusic.md3.core.audio.Md3OverlayPalette
 import com.cloudmusic.md3.core.designsystem.theme.CloudMusicMd3Theme
 import com.cloudmusic.md3.core.designsystem.theme.DynamicColorEngine
 import com.cloudmusic.md3.ui.CloudMusicAppRoot
@@ -100,14 +102,6 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
-            }
-
-            // 同步当前动态主题色到桌面歌词悬浮窗，保持与软件整体 MD3 配色统一
-            LaunchedEffect(albumPalette) {
-                desktopLyricsOverlayManager.updateThemeColors(
-                    deepSurfaceArgb = albumPalette.deepBackdrop.toArgb(),
-                    accentColorArgb = albumPalette.primaryGlow.toArgb()
-                )
             }
 
             LaunchedEffect(coverUrl, prefs.dynamicCoverColorEnabled, customPalette) {
@@ -164,6 +158,21 @@ class MainActivity : ComponentActivity() {
                 motionConfig = motionConfig,
                 darkTheme = darkTheme
             ) {
+                // 将完整 MD3 ColorScheme 实时同步至悬浮窗桌面歌词，确保深浅主题与动态取色 100% 统一
+                val scheme = MaterialTheme.colorScheme
+                LaunchedEffect(scheme) {
+                    desktopLyricsOverlayManager.updateMd3Palette(
+                        Md3OverlayPalette(
+                            surfaceContainerHigh = scheme.surfaceContainerHigh.toArgb(),
+                            surfaceContainerHighest = scheme.surfaceContainerHighest.toArgb(),
+                            primaryContainer = scheme.primaryContainer.toArgb(),
+                            onPrimaryContainer = scheme.onPrimaryContainer.toArgb(),
+                            onSurface = scheme.onSurface.toArgb(),
+                            onSurfaceVariant = scheme.onSurfaceVariant.toArgb(),
+                            outlineVariant = scheme.outlineVariant.toArgb()
+                        )
+                    )
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
                     CloudMusicAppRoot(playerController = playerController)
 

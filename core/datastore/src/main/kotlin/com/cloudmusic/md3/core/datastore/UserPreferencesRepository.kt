@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -51,6 +52,7 @@ data class UserPreferences(
     val showTranslatedLyrics: Boolean = true,
     val desktopLyricsEnabled: Boolean = false,
     val desktopLyricsLocked: Boolean = false,
+    val desktopLyricsOpacity: Float = 0.90f,
     val allowMixWithOtherApps: Boolean = false,
     val audioEffectConfig: AudioEffectConfig = AudioEffectConfig(),
     val lastLoggedInUserId: Long? = null
@@ -95,6 +97,7 @@ class UserPreferencesRepository @Inject constructor(
             showTranslatedLyrics = prefs[KEY_SHOW_TRANS_LYRICS] ?: true,
             desktopLyricsEnabled = prefs[KEY_DESKTOP_LYRICS_ENABLED] ?: false,
             desktopLyricsLocked = prefs[KEY_DESKTOP_LYRICS_LOCKED] ?: false,
+            desktopLyricsOpacity = (prefs[KEY_DESKTOP_LYRICS_OPACITY] ?: 0.90f).coerceIn(0f, 1f),
             allowMixWithOtherApps = prefs[KEY_ALLOW_MIX_PLAYBACK] ?: false,
             audioEffectConfig = eqConfig,
             lastLoggedInUserId = uid
@@ -161,6 +164,10 @@ class UserPreferencesRepository @Inject constructor(
         context.userPrefsDataStore.edit { it[KEY_DESKTOP_LYRICS_LOCKED] = locked }
     }
 
+    suspend fun setDesktopLyricsOpacity(opacity: Float) {
+        context.userPrefsDataStore.edit { it[KEY_DESKTOP_LYRICS_OPACITY] = opacity.coerceIn(0f, 1f) }
+    }
+
     suspend fun setAllowMixWithOtherApps(enabled: Boolean) {
         context.userPrefsDataStore.edit { it[KEY_ALLOW_MIX_PLAYBACK] = enabled }
     }
@@ -197,6 +204,7 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_SHOW_TRANS_LYRICS = booleanPreferencesKey("show_translated_lyrics")
         private val KEY_DESKTOP_LYRICS_ENABLED = booleanPreferencesKey("desktop_lyrics_enabled")
         private val KEY_DESKTOP_LYRICS_LOCKED = booleanPreferencesKey("desktop_lyrics_locked")
+        private val KEY_DESKTOP_LYRICS_OPACITY = floatPreferencesKey("desktop_lyrics_opacity")
         private val KEY_ALLOW_MIX_PLAYBACK = booleanPreferencesKey("allow_mix_with_other_apps")
         private val KEY_AUDIO_EFFECT = stringPreferencesKey("audio_effect_config")
         private val KEY_LAST_UID = stringPreferencesKey("last_logged_in_uid")

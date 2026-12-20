@@ -110,6 +110,7 @@ class SettingsViewModel @Inject constructor(
         if (!enabled) prefsRepo.setDesktopLyricsLocked(false)
     }
     fun setDesktopLyricsLocked(locked: Boolean) = viewModelScope.launch { prefsRepo.setDesktopLyricsLocked(locked) }
+    fun setDesktopLyricsOpacity(opacity: Float) = viewModelScope.launch { prefsRepo.setDesktopLyricsOpacity(opacity) }
 
     fun saveDownloadFolder(treeUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -490,6 +491,26 @@ fun SettingsScreen(
                                     viewModel.setDesktopLyricsEnabled(wantEnable)
                                 }
                             }
+                        )
+                    }
+                    if (prefs.desktopLyricsEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("背景不透明度", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = "${(prefs.desktopLyricsOpacity * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        androidx.compose.material3.Slider(
+                            value = prefs.desktopLyricsOpacity,
+                            onValueChange = viewModel::setDesktopLyricsOpacity,
+                            valueRange = 0f..1f
                         )
                     }
                     if (prefs.desktopLyricsEnabled && prefs.desktopLyricsLocked) {
