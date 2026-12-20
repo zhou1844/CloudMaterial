@@ -263,6 +263,37 @@ class SearchApi(private val client: NcmHttpClient) {
             (it as? JsonObject)?.str("keyword")
         }.orEmpty()
     }
+
+    /** 网易云官方听歌识曲（shazam_v2 音频指纹匹配） */
+    suspend fun recognizeAudio(rawdata: String, durationSec: Int): List<Track> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val formBody = okhttp3.FormBody.Builder()
+                .add("sessionId", java.util.UUID.randomUUID().toString())
+                .add("algorithmCode", "shazam_v2")
+                .add("duration", durationSec.toString())
+                .add("rawdata", rawdata)
+                .add("times", "2")
+                .add("decrypt", "1")
+                .build()
+            val req = okhttp3.Request.Builder()
+                .url("https://interface.music.163.com/api/music/audio/match")
+                .post(formBody)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .header("Cache-Control", "no-cache")
+                .build()
+            val bodyStr = client.httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("听歌识曲请求失败 (HTTP ${resp.code})")
+                resp.body?.string().orEmpty()
+            }
+            val root = client.json.parseToJsonElement(bodyStr) as? JsonObject ?: return@withContext emptyList()
+            val resultArr = root.obj("data")?.arr("result") ?: return@withContext emptyList()
+            resultArr.mapNotNull { elem ->
+                val obj = elem as? JsonObject ?: return@mapNotNull null
+                val songObj = obj.obj("song") ?: return@mapNotNull null
+                JsonParsers.parseTrack(songObj)
+            }
+        }
 }
 
 class RoamApi(private val client: NcmHttpClient) {

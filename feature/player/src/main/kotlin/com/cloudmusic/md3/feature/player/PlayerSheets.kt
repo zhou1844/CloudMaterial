@@ -94,11 +94,13 @@ import com.cloudmusic.md3.core.model.CommentSortType
 import com.cloudmusic.md3.core.model.EqPreset
 import com.cloudmusic.md3.core.model.Track
 
-/** 音质选择弹窗（纯正 MD3 胶囊网格风格，与二级菜单视觉统一） */
+/** 音质选择弹窗（纯正 MD3 胶囊网格风格，复用于播放音质与长按下载选音质） */
 @Composable
 internal fun QualitySelectorSheet(
     selected: AudioQuality,
-    onSelect: (AudioQuality) -> Unit
+    onSelect: (AudioQuality) -> Unit,
+    title: String = "选择播放音质",
+    subtitle: String = "切换后在当前进度无缝生效"
 ) {
     val entries = remember { AudioQuality.entries.reversed() }
     Column(
@@ -110,13 +112,13 @@ internal fun QualitySelectorSheet(
     ) {
         Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
             Text(
-                text = "选择播放音质",
+                text = title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "切换后在当前进度无缝生效",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -171,6 +171,7 @@ fun FullPlayerScreen(
     // 封面与左上角持久封面+歌词切换状态及底部弹窗开关
     var showLyrics by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
+    var showDownloadQualitySheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showSecondaryMenuSheet by remember { mutableStateOf(false) }
 
@@ -612,8 +613,25 @@ fun FullPlayerScreen(
                             tint = if (isLiked) Color(0xFFFF4D6D) else Color.White
                         )
                     }
-                    IconButton(onClick = { viewModel.downloadCurrentTrack() }) {
-                        Icon(Icons.Rounded.Download, contentDescription = "下载歌曲", tint = Color.White)
+                    // 单击按默认音质下载，长按弹出 MD3 音质选择下载
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = { viewModel.downloadCurrentTrack() },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showDownloadQualitySheet = true
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Download,
+                            contentDescription = "下载歌曲（长按选择音质）",
+                            tint = Color.White
+                        )
                     }
                     IconButton(onClick = {
                         viewModel.loadComments()
@@ -1014,6 +1032,21 @@ fun FullPlayerScreen(
             PlaybackSpeedSheetContent(
                 currentSpeed = playbackSpeed,
                 onSetSpeed = { viewModel.setPlaybackSpeed(it) }
+            )
+        }
+    }
+
+    // 长按下载弹出：选择下载音质（MD3 胶囊风格）
+    if (showDownloadQualitySheet) {
+        ModalBottomSheet(onDismissRequest = { showDownloadQualitySheet = false }) {
+            QualitySelectorSheet(
+                selected = userPrefs.downloadQuality,
+                title = "选择下载音质",
+                subtitle = "按所选音质下载当前歌曲，并同步保存离线歌词",
+                onSelect = { quality ->
+                    showDownloadQualitySheet = false
+                    viewModel.downloadCurrentTrack(overrideQuality = quality)
+                }
             )
         }
     }
