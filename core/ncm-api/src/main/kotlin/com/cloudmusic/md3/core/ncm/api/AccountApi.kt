@@ -36,12 +36,24 @@ class AccountApi(private val client: NcmHttpClient) {
 
         val detailProfile = detailRoot?.obj("profile") ?: profileObj
         val vipType = detailProfile.int("vipType") ?: profileObj.int("vipType") ?: 0
-        val redVipLevel = detailProfile.int("redVipLevel") ?: 0
+        var redVipLevel = detailProfile.obj("vipRights")?.int("redVipLevel")
+            ?: detailRoot?.obj("vipRights")?.int("redVipLevel")
+            ?: detailProfile.int("redVipLevel")
+            ?: profileObj.int("redVipLevel")
+            ?: 0
+        if (redVipLevel <= 0 && vipType > 0) {
+            // 兜底查询黑胶会员详情接口获取准确等级
+            val vipInfoRoot = runCatching {
+                client.postEapi("/api/music-vip-membership/client/vip/info", checkBusinessCode = false)
+            }.getOrNull()
+            redVipLevel = vipInfoRoot?.obj("data")?.int("redVipLevel")
+                ?: vipInfoRoot?.obj("data")?.obj("associator")?.int("vipLevel")
+                ?: 0
+        }
         val isVip = vipType > 0 || redVipLevel > 0
         val badgeText = when {
-            redVipLevel > 0 -> "黑胶 VIP · Lv.$redVipLevel"
-            vipType == 11 -> "黑胶 VIP"
-            vipType > 0 -> "VIP"
+            redVipLevel > 0 -> "黑胶VIP · Lv.$redVipLevel"
+            isVip -> "黑胶VIP"
             else -> ""
         }
 
@@ -80,7 +92,10 @@ class AccountApi(private val client: NcmHttpClient) {
         val detailRoot = client.postEapi("/api/v1/user/detail/$userId")
         val p = detailRoot.obj("profile") ?: return null
         val vipType = p.int("vipType") ?: 0
-        val redVipLevel = p.int("redVipLevel") ?: 0
+        val redVipLevel = p.obj("vipRights")?.int("redVipLevel")
+            ?: detailRoot.obj("vipRights")?.int("redVipLevel")
+            ?: p.int("redVipLevel")
+            ?: 0
         val isVip = vipType > 0 || redVipLevel > 0
         val listenSongs = detailRoot.int("listenSongs") ?: 0
         return UserProfile(
@@ -93,7 +108,7 @@ class AccountApi(private val client: NcmHttpClient) {
                 isVip = isVip,
                 vipType = vipType,
                 redVipLevel = redVipLevel,
-                badgeText = if (redVipLevel > 0) "黑胶 VIP · Lv.$redVipLevel" else if (isVip) "黑胶 VIP" else ""
+                badgeText = if (redVipLevel > 0) "黑胶VIP · Lv.$redVipLevel" else if (isVip) "黑胶VIP" else ""
             ),
             level = detailRoot.int("level") ?: 0,
             follows = p.int("follows") ?: 0,
@@ -139,7 +154,10 @@ class AccountApi(private val client: NcmHttpClient) {
     private fun parseSimpleUser(u: JsonObject): UserProfile? {
         val uid = u.long("userId") ?: return null
         val vipType = u.int("vipType") ?: 0
-        val isVip = vipType > 0
+        val redVipLevel = u.obj("vipRights")?.int("redVipLevel")
+            ?: u.int("redVipLevel")
+            ?: 0
+        val isVip = vipType > 0 || redVipLevel > 0
         return UserProfile(
             userId = uid,
             nickname = u.str("nickname").orEmpty().ifBlank { "网易云用户" },
@@ -148,7 +166,8 @@ class AccountApi(private val client: NcmHttpClient) {
             vip = VipInfo(
                 isVip = isVip,
                 vipType = vipType,
-                badgeText = if (isVip) "VIP" else ""
+                redVipLevel = redVipLevel,
+                badgeText = if (redVipLevel > 0) "黑胶VIP · Lv.$redVipLevel" else if (isVip) "黑胶VIP" else ""
             ),
             follows = u.int("follows") ?: 0,
             followeds = u.int("followeds") ?: 0

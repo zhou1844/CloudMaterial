@@ -13,7 +13,8 @@ data class CommentAuthor(
     val userId: Long,
     val nickname: String,
     val avatarUrl: String,
-    val isVip: Boolean = false
+    val isVip: Boolean = false,
+    val vipLevel: Int = 0
 )
 
 @Serializable

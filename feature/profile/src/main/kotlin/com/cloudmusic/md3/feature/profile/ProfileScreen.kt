@@ -537,7 +537,7 @@ fun ProfileScreen(
                                             )
                                             if (user.vip.isVip) {
                                                 Spacer(Modifier.width(6.dp))
-                                                VipBadgePill(text = "VIP")
+                                                VipBadgePill(text = user.vip.badgeText, vipLevel = user.vip.redVipLevel)
                                             }
                                         }
                                         if (user.signature.isNotBlank()) {
@@ -685,7 +685,7 @@ private fun AccountProfileCard(
                         )
                         if (profile.vip.isVip) {
                             Spacer(Modifier.width(8.dp))
-                            VipBadgePill(text = profile.vip.badgeText)
+                            VipBadgePill(text = profile.vip.badgeText, vipLevel = profile.vip.redVipLevel)
                         }
                     }
                     Spacer(Modifier.height(4.dp))

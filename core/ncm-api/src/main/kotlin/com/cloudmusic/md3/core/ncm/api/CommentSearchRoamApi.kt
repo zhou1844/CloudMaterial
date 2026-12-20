@@ -119,25 +119,28 @@ class CommentApi(private val client: NcmHttpClient) {
         )
     }
 
-    private fun parseComment(obj: JsonObject?): CommentItem? {
-        if (obj == null) return null
-        val commentId = obj.long("commentId") ?: return null
-        val userObj = obj.obj("user")
-        val author = CommentAuthor(
+    private fun parseCommentAuthor(userObj: JsonObject?): CommentAuthor {
+        val vipRights = userObj?.obj("vipRights")
+        val redVipLevel = vipRights?.int("redVipLevel")
+            ?: userObj?.int("redVipLevel")
+            ?: 0
+        val associatorActive = vipRights?.obj("associator")?.bool("rights") == true
+        val isVip = (userObj?.int("vipType") ?: 0) > 0 || redVipLevel > 0 || associatorActive
+        return CommentAuthor(
             userId = userObj?.long("userId") ?: 0L,
             nickname = userObj?.str("nickname") ?: "网易云用户",
             avatarUrl = normalizeHttps(userObj?.str("avatarUrl")).orEmpty(),
-            isVip = (userObj?.int("vipType") ?: 0) > 0
+            isVip = isVip,
+            vipLevel = redVipLevel
         )
+    }
+
+    private fun parseComment(obj: JsonObject?): CommentItem? {
+        if (obj == null) return null
+        val commentId = obj.long("commentId") ?: return null
+        val author = parseCommentAuthor(obj.obj("user"))
         val beReplied = obj.arr("beReplied")?.firstOrNull() as? JsonObject
-        val repliedUser = beReplied?.obj("user")?.let { u ->
-            CommentAuthor(
-                userId = u.long("userId") ?: 0L,
-                nickname = u.str("nickname") ?: "",
-                avatarUrl = normalizeHttps(u.str("avatarUrl")).orEmpty(),
-                isVip = (u.int("vipType") ?: 0) > 0
-            )
-        }
+        val repliedUser = beReplied?.obj("user")?.let { parseCommentAuthor(it) }
         return CommentItem(
             commentId = commentId,
             author = author,

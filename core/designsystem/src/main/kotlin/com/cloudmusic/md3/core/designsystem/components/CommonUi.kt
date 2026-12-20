@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
@@ -108,26 +109,74 @@ fun SectionHeader(
     }
 }
 
+/**
+ * Pure Material Design 3 风格黑胶 VIP 徽章：
+ * - 严格使用 MaterialTheme.colorScheme 动态主题色（primaryContainer / primary）
+ * - 统一展示「黑胶VIP」与内嵌等级小胶囊（Lv.X）
+ */
 @Composable
 fun VipBadgePill(
-    text: String,
+    text: String = "",
+    vipLevel: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    val resolvedLevel = if (vipLevel > 0) {
+        vipLevel
+    } else {
+        Regex("Lv\\.?\\s*(\\d+)", RegexOption.IGNORE_CASE)
+            .find(text)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: 0
+    }
+    Row(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xFF2E2318))
-            .border(0.6.dp, Color(0x66FFD699), RoundedCornerShape(999.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .padding(
+                start = 6.dp,
+                end = if (resolvedLevel > 0) 3.dp else 7.dp,
+                top = 2.dp,
+                bottom = 2.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
+        Icon(
+            imageVector = Icons.Rounded.Album,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(11.dp)
+        )
         Text(
-            text = text.ifBlank { "黑胶 VIP" },
-            style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFFFFD699),
-            fontWeight = FontWeight.Bold,
+            text = "黑胶VIP",
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            fontWeight = FontWeight.ExtraBold,
             maxLines = 1,
             softWrap = false
         )
+        if (resolvedLevel > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Lv.$resolvedLevel",
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
     }
 }
 

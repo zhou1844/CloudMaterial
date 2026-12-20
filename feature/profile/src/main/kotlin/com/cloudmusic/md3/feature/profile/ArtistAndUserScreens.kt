@@ -588,7 +588,7 @@ fun UserDetailScreen(
                                     )
                                     if (user.vip.isVip) {
                                         Spacer(Modifier.width(8.dp))
-                                        VipBadgePill(text = user.vip.badgeText)
+                                        VipBadgePill(text = user.vip.badgeText, vipLevel = user.vip.redVipLevel)
                                     }
                                 }
                                 Text(

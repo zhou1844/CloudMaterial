@@ -328,7 +328,7 @@ internal fun CommentsSheetContent(
                                     )
                                     if (item.author.isVip) {
                                         Spacer(Modifier.width(6.dp))
-                                        VipBadgePill(text = "VIP")
+                                        VipBadgePill(vipLevel = item.author.vipLevel)
                                     }
                                 }
                                 Text(

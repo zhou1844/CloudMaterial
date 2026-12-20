@@ -494,6 +494,9 @@ fun SettingsScreen(
                         )
                     }
                     if (prefs.desktopLyricsEnabled) {
+                        var sliderOpacity by remember(prefs.desktopLyricsOpacity) {
+                            mutableFloatStateOf(prefs.desktopLyricsOpacity)
+                        }
                         Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -502,14 +505,15 @@ fun SettingsScreen(
                         ) {
                             Text("背景不透明度", style = MaterialTheme.typography.labelLarge)
                             Text(
-                                text = "${(prefs.desktopLyricsOpacity * 100).toInt()}%",
+                                text = "${(sliderOpacity * 100).toInt()}%",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         androidx.compose.material3.Slider(
-                            value = prefs.desktopLyricsOpacity,
-                            onValueChange = viewModel::setDesktopLyricsOpacity,
+                            value = sliderOpacity,
+                            onValueChange = { sliderOpacity = it },
+                            onValueChangeFinished = { viewModel.setDesktopLyricsOpacity(sliderOpacity) },
                             valueRange = 0f..1f
                         )
                     }

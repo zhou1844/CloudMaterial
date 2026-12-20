@@ -83,9 +83,12 @@ class DesktopLyricsOverlayManager @Inject constructor(
 
     private var hideControlsJob: Job? = null
     private var observeJob: Job? = null
+    private var releaseDragJob: Job? = null
 
     private var palette: Md3OverlayPalette = Md3OverlayPalette()
     private var opacity: Float = 0.90f
+    @Volatile
+    private var isDraggingOpacity: Boolean = false
     private var isLocked: Boolean = false
     private var isPlayingNow: Boolean = false
     private var showTranslated: Boolean = true
@@ -117,8 +120,10 @@ class DesktopLyricsOverlayManager @Inject constructor(
                     return@collect
                 }
 
-                val opacityChanged = abs(opacity - prefs.desktopLyricsOpacity) > 0.005f
-                opacity = prefs.desktopLyricsOpacity.coerceIn(0f, 1f)
+                val opacityChanged = !isDraggingOpacity && abs(opacity - prefs.desktopLyricsOpacity) > 0.005f
+                if (!isDraggingOpacity) {
+                    opacity = prefs.desktopLyricsOpacity.coerceIn(0f, 1f)
+                }
 
                 if (rootView == null) {
                     createAndAttachMainOverlay(locked = prefs.desktopLyricsLocked)
@@ -130,14 +135,16 @@ class DesktopLyricsOverlayManager @Inject constructor(
                     }
                 }
 
-                // 同步滑块进度（不打断拖动）
-                val targetProgress = (opacity * 100f).roundToInt()
-                opacitySeekBar?.let { sb ->
-                    if (!sb.isPressed && sb.progress != targetProgress) {
-                        sb.progress = targetProgress
+                // 仅在非拖动状态同步滑块进度，彻底避免播放进度刷新导致滑块回跳
+                if (!isDraggingOpacity) {
+                    val targetProgress = (opacity * 100f).roundToInt()
+                    opacitySeekBar?.let { sb ->
+                        if (sb.progress != targetProgress) {
+                            sb.progress = targetProgress
+                        }
                     }
+                    opacityPercentView?.text = "$targetProgress%"
                 }
-                opacityPercentView?.text = "$targetProgress%"
 
                 // 渲染当前歌词句
                 val activeLine = lyrics?.let { doc ->
@@ -278,21 +285,39 @@ class DesktopLyricsOverlayManager @Inject constructor(
         val seekBar = SeekBar(context).apply {
             max = 100
             progress = (opacity * 100f).roundToInt()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            // 禁止外层窗口拖动监听抢占 SeekBar 水平滑动事件
+            setOnTouchListener { v, event ->
+                v.parent?.requestDisallowInterceptTouchEvent(true)
+                if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
+                    isDraggingOpacity = true
+                    releaseDragJob?.cancel()
+                    hideControlsJob?.cancel()
+                }
+                false
+            }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
+                        isDraggingOpacity = true
                         opacity = (progress / 100f).coerceIn(0f, 1f)
                         opacityPercentView?.text = "$progress%"
                         applyMd3VisualStyle()
-                        scheduleAutoHideControls()
                     }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {
+                    isDraggingOpacity = true
+                    releaseDragJob?.cancel()
                     hideControlsJob?.cancel()
                 }
                 override fun onStopTrackingTouch(sb: SeekBar?) {
                     val finalVal = opacity
                     scope.launch { prefsRepo.setDesktopLyricsOpacity(finalVal) }
+                    releaseDragJob?.cancel()
+                    releaseDragJob = scope.launch {
+                        delay(450L)
+                        isDraggingOpacity = false
+                    }
                     scheduleAutoHideControls()
                 }
             })
