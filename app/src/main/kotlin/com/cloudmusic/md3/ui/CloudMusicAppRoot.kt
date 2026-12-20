@@ -1,15 +1,18 @@
 package com.cloudmusic.md3.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -94,6 +97,10 @@ fun CloudMusicAppRoot(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentTab = TopLevelDestination.entries.firstOrNull { it.route == currentRoute }
+    var lastActiveTab by remember { mutableStateOf(TopLevelDestination.RECOMMEND) }
+    if (currentTab != null) {
+        lastActiveTab = currentTab
+    }
     val showBottomBar = currentTab != null
     val showMiniPlayer = currentRoute != TopLevelDestination.ROAM.route &&
         currentRoute != ROUTE_DEVTOOLS &&
@@ -135,6 +142,11 @@ fun CloudMusicAppRoot(
         if (returnToPlayerComments) {
             if (currentRoute == ROUTE_USER_DETAIL) {
                 hasVisitedUserDetail = true
+                // 等他人主页已完全就位后再瞬时隐藏播放层，彻底消除中途闪现底层歌单页
+                if (showFullPlayer) {
+                    snapFullPlayerInstantly = true
+                    showFullPlayer = false
+                }
             } else if (hasVisitedUserDetail && currentEntryId != null && currentEntryId == returnOriginEntryId) {
                 returnToPlayerComments = false
                 returnOriginEntryId = null
@@ -384,10 +396,16 @@ fun CloudMusicAppRoot(
                 composable(
                     route = ROUTE_USER_DETAIL,
                     arguments = listOf(navArgument("userId") { type = NavType.LongType }),
-                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    enterTransition = {
+                        if (returnToPlayerComments) fadeIn(tween(180))
+                        else motion.detailEnterTransition(preferZoom = false)
+                    },
                     exitTransition = { motion.backgroundExitTransition(preferZoom = true) },
                     popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = true) },
-                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                    popExitTransition = {
+                        if (returnToPlayerComments) fadeOut(tween(140))
+                        else motion.detailPopExitTransition(preferZoom = false)
+                    }
                 ) { entry ->
                     val id = entry.arguments?.getLong("userId") ?: 0L
                     UserDetailScreen(
@@ -434,7 +452,13 @@ fun CloudMusicAppRoot(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (showMiniPlayer) {
+                AnimatedVisibility(
+                    visible = showMiniPlayer,
+                    enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it / 2 } +
+                        fadeIn(tween(220)),
+                    exit = slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 420f)) { it / 2 } +
+                        fadeOut(tween(180))
+                ) {
                     FloatingMiniPlayerBar(
                         playerController = playerController,
                         onOpenFullPlayer = {
@@ -444,9 +468,23 @@ fun CloudMusicAppRoot(
                         }
                     )
                 }
-                if (showBottomBar) {
+                AnimatedVisibility(
+                    visible = showBottomBar,
+                    enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it } +
+                        expandVertically(
+                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                            expandFrom = Alignment.Top
+                        ) +
+                        fadeIn(tween(220)),
+                    exit = slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 420f)) { it } +
+                        shrinkVertically(
+                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
+                            shrinkTowards = Alignment.Top
+                        ) +
+                        fadeOut(tween(180))
+                ) {
                     FloatingGlassBottomBar(
-                        current = currentTab!!,
+                        current = lastActiveTab,
                         onSelect = ::switchTab
                     )
                 }
@@ -533,8 +571,7 @@ fun CloudMusicAppRoot(
                         returnOriginEntryId = backStackEntry?.id
                         hasVisitedUserDetail = false
                         returnToPlayerComments = true
-                        snapFullPlayerInstantly = true
-                        showFullPlayer = false
+                        // 先导航至他人主页，待路由切至 USER_DETAIL 后再瞬时隐藏播放层，避免暴露底层歌单页
                         openUser(uid)
                     },
                     initialOpenComments = pendingReopenComments,

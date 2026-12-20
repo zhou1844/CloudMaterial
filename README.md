@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" alt="CloudMaterial" width="96" />
+
 # CloudMaterial
 
 **一款 MD3 风格的现代化网易云第三方客户端**
@@ -22,20 +24,10 @@ CloudMaterial 是我基于原生 Android（Kotlin + Jetpack Compose）做的一�
       <b>推荐页</b>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/search.png" alt="搜索页" width="240" /><br />
-      <b>搜索页</b>
+      <img src="docs/screenshots/roam.png" alt="私人漫游与播放界面" width="240" /><br />
+      <b>私人漫游 / 播放界面</b>
     </td>
     <td align="center" width="33%">
-      <img src="docs/screenshots/roam.png" alt="播放界面与私人漫游" width="240" /><br />
-      <b>播放界面 / 私人漫游</b>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%" colspan="1">
-      <img src="docs/screenshots/comments.png" alt="评论区" width="240" /><br />
-      <b>评论区</b>
-    </td>
-    <td align="center" width="50%" colspan="2">
       <img src="docs/screenshots/listen_together.jpg" alt="一起听" width="240" /><br />
       <b>一起听</b>
     </td>
