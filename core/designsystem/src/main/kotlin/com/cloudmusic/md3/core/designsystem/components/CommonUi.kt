@@ -34,12 +34,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -201,6 +205,12 @@ fun QualityBadgePill(
     }
 }
 
+/** 记录最近一次点击歌曲封面的屏幕坐标区域，供播放页从封面位置展开动效使用 */
+object TrackCoverOriginRegistry {
+    @Volatile
+    var lastClickedCoverRect: Rect? = null
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRowItem(
@@ -216,6 +226,7 @@ fun TrackRowItem(
 ) {
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
+    val coverBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val effectiveLongClick: () -> Unit = onLongClick ?: {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         clipboard.setText(AnnotatedString(track.name))
@@ -234,7 +245,12 @@ fun TrackRowItem(
                 }
             )
             .combinedClickable(
-                onClick = onClick,
+                onClick = {
+                    if (!selectionMode) {
+                        TrackCoverOriginRegistry.lastClickedCoverRect = coverBoundsRef[0]
+                    }
+                    onClick()
+                },
                 onLongClick = effectiveLongClick
             )
             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -265,6 +281,7 @@ fun TrackRowItem(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(48.dp)
+                .onGloballyPositioned { coords -> coverBoundsRef[0] = coords.boundsInRoot() }
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         )

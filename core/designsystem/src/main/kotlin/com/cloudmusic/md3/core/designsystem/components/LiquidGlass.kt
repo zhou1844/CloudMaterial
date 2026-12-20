@@ -1,6 +1,9 @@
 package com.cloudmusic.md3.core.designsystem.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -92,7 +95,7 @@ fun Modifier.bounceClick(
         )
 }
 
-/** 播放页沉浸式主题色渐变背景 */
+/** 播放页沉浸式主题色渐变背景（切歌时平滑过渡，避免生硬突变） */
 @Composable
 fun AmbientCoverBackground(
     primaryGlow: Color,
@@ -100,13 +103,18 @@ fun AmbientCoverBackground(
     deepBackdrop: Color,
     modifier: Modifier = Modifier
 ) {
+    val animSpec = tween<Color>(durationMillis = 750, easing = FastOutSlowInEasing)
+    val animatedPrimary by animateColorAsState(primaryGlow, animationSpec = animSpec, label = "ambientPrimary")
+    val animatedSecondary by animateColorAsState(secondaryGlow, animationSpec = animSpec, label = "ambientSecondary")
+    val animatedBackdrop by animateColorAsState(deepBackdrop, animationSpec = animSpec, label = "ambientBackdrop")
+
     Box(
         modifier = modifier.background(
             Brush.verticalGradient(
                 colors = listOf(
-                    primaryGlow.copy(alpha = 0.28f),
-                    secondaryGlow.copy(alpha = 0.14f),
-                    deepBackdrop
+                    animatedPrimary.copy(alpha = 0.28f),
+                    animatedSecondary.copy(alpha = 0.14f),
+                    animatedBackdrop
                 )
             )
         )

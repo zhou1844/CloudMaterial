@@ -1,5 +1,6 @@
 package com.cloudmusic.md3.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
@@ -9,8 +10,11 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +48,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cloudmusic.md3.core.audio.PlayerController
 import com.cloudmusic.md3.core.designsystem.components.TopDynamicPillHost
+import com.cloudmusic.md3.core.designsystem.components.TrackCoverOriginRegistry
 import com.cloudmusic.md3.core.designsystem.motion.LocalMotionConfig
 import com.cloudmusic.md3.feature.devtools.DevToolsScreen
 import com.cloudmusic.md3.feature.discover.DiscoverScreen
@@ -93,16 +98,18 @@ fun CloudMusicAppRoot(
 
     var showFullPlayer by remember { mutableStateOf(false) }
     var resetToCoverTick by remember { mutableIntStateOf(0) }
+    var playerLaunchOriginRect by remember { mutableStateOf<Rect?>(null) }
     // 预热 PlayerViewModel，避免首次点击歌曲展开播放页时在动画首帧冷初始化 Hilt 与 Flow
     val sharedPlayerViewModel: PlayerViewModel = hiltViewModel()
 
-    // 非一起听状态下，点击列表歌曲按设置自动平滑展开全屏播放页（漫游页与已打开播放页时不重复触发）
+    // 非一起听状态下，点击列表歌曲按设置从封面位置平滑展开全屏播放页
     val latestAutoOpen by rememberUpdatedState(openPlayerOnTrackClick)
     val latestRoute by rememberUpdatedState(currentRoute)
     val latestShowPlayer by rememberUpdatedState(showFullPlayer)
     DisposableEffect(playerController) {
         playerController.onExternalPlayStarted = {
             if (latestAutoOpen && latestRoute != TopLevelDestination.ROAM.route && !latestShowPlayer) {
+                playerLaunchOriginRect = TrackCoverOriginRegistry.lastClickedCoverRect
                 resetToCoverTick += 1
                 showFullPlayer = true
             }
@@ -366,7 +373,10 @@ fun CloudMusicAppRoot(
                 if (showMiniPlayer) {
                     FloatingMiniPlayerBar(
                         playerController = playerController,
-                        onOpenFullPlayer = { showFullPlayer = true }
+                        onOpenFullPlayer = {
+                            playerLaunchOriginRect = null
+                            showFullPlayer = true
+                        }
                     )
                 }
                 if (showBottomBar) {
@@ -377,8 +387,16 @@ fun CloudMusicAppRoot(
                 }
             }
 
-            // 预热常驻全屏播放层：保持完全一致的滑入/缩放/淡入动效，但仅在 GPU graphicsLayer 渲染阶段变换，消除首帧冷构建与布局卡顿
+            // 预热常驻全屏播放层：点击歌曲时从封面缩略图锚点平滑绽放展开，点击迷你歌栏时维持底部滑入
             val playerTransition = updateTransition(targetState = showFullPlayer, label = "fullPlayerOverlay")
+            val launchEasing = remember { CubicBezierEasing(0.18f, 0.96f, 0.24f, 1.0f) }
+            val expandProgress by playerTransition.animateFloat(
+                transitionSpec = {
+                    if (targetState) tween(430, easing = launchEasing)
+                    else tween(320, easing = launchEasing)
+                },
+                label = "playerCoverExpand"
+            ) { shown -> if (shown) 1f else 0f }
             val slideFraction by playerTransition.animateFloat(
                 transitionSpec = { motion.gracefulTween(420) },
                 label = "playerSlide"
@@ -401,10 +419,29 @@ fun CloudMusicAppRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationY = size.height * slideFraction
-                        scaleX = playerScale
-                        scaleY = playerScale
-                        alpha = playerAlpha
+                        val origin = playerLaunchOriginRect
+                        if (origin != null && size.width > 0f && size.height > 0f) {
+                            val p = expandProgress.coerceIn(0f, 1f)
+                            val startScale = (origin.width / size.width).coerceIn(0.10f, 0.35f)
+                            val curScale = lerp(startScale, 1f, p)
+                            val originCenterX = (origin.left + origin.right) * 0.5f
+                            val originCenterY = (origin.top + origin.bottom) * 0.5f
+                            scaleX = curScale
+                            scaleY = curScale
+                            translationX = lerp(originCenterX - size.width * 0.5f, 0f, p)
+                            translationY = lerp(originCenterY - size.height * 0.5f, 0f, p)
+                            alpha = (p * 3.5f).coerceIn(0f, 1f)
+                            val cornerPx = lerp(44.dp.toPx(), 0f, p)
+                            shape = RoundedCornerShape(cornerPx)
+                            clip = p < 0.995f
+                        } else {
+                            translationX = 0f
+                            translationY = size.height * slideFraction
+                            scaleX = playerScale
+                            scaleY = playerScale
+                            alpha = playerAlpha
+                            clip = false
+                        }
                         compositingStrategy = if (playerTransition.isRunning) {
                             CompositingStrategy.Offscreen
                         } else {

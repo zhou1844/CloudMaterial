@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -206,10 +208,16 @@ fun FullPlayerScreen(
     val track = playerState.currentTrack
     val isLiked = track != null && (likedIds.contains(track.id) || track.isLiked)
 
+    val animatedBackdrop by animateColorAsState(
+        targetValue = palette.deepBackdrop,
+        animationSpec = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+        label = "playerRootBackdrop"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.deepBackdrop)
+            .background(animatedBackdrop)
             // 仅在播放页可见时拦截空白区域点击，防止穿透到底层迷你歌栏
             .then(
                 if (isVisible) {
@@ -560,6 +568,7 @@ fun FullPlayerScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Spacer(Modifier.width(12.dp))
                                     // 仅日语/粤语且存在注音时显示「音」按钮
                                     val showRomanizeToggle = remember(lyrics) { isJapaneseOrCantoneseLyrics(lyrics) }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

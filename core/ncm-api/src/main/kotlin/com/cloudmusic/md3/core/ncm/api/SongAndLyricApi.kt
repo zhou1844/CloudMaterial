@@ -203,10 +203,14 @@ object LyricParser {
 
         val yrcLines = parseYrcLines(yrcRaw)
         if (yrcLines.isNotEmpty()) {
+            val isJapanese = yrcLines.any { JapaneseRomajiConverter.containsKana(it.text) }
             val enriched = yrcLines.map { line ->
+                val serverRoma = findNearest(romanizations, line.timeMs, toleranceMs = 1500L)
+                val finalRoma = serverRoma?.takeIf { it.isNotBlank() }
+                    ?: if (isJapanese) JapaneseRomajiConverter.toRomaji(line.text) else null
                 line.copy(
                     translatedText = findNearest(translations, line.timeMs, toleranceMs = 1500L),
-                    romanizedText = findNearest(romanizations, line.timeMs, toleranceMs = 1500L)
+                    romanizedText = finalRoma
                 )
             }
             return LyricDocument(
@@ -224,16 +228,20 @@ object LyricParser {
             return LyricDocument(trackId = trackId, lines = emptyList(), isInstrumental = isInstrumental)
         }
 
+        val isJapanese = primary.any { JapaneseRomajiConverter.containsKana(it.second) }
         val lines = primary.mapIndexed { idx, (timeMs, text) ->
             val nextTime = primary.getOrNull(idx + 1)?.first ?: (timeMs + 4500L)
             val lineDuration = (nextTime - timeMs).coerceIn(600L, 12_000L)
             val syntheticWords = synthesizeWords(text, timeMs, lineDuration)
+            val serverRoma = findNearest(romanizations, timeMs, toleranceMs = 1200L)
+            val finalRoma = serverRoma?.takeIf { it.isNotBlank() }
+                ?: if (isJapanese) JapaneseRomajiConverter.toRomaji(text) else null
             LyricLine(
                 timeMs = timeMs,
                 endMs = timeMs + lineDuration,
                 text = text,
-                translatedText = findNearest(translations, timeMs, toleranceMs = 400L),
-                romanizedText = findNearest(romanizations, timeMs, toleranceMs = 400L),
+                translatedText = findNearest(translations, timeMs, toleranceMs = 1200L),
+                romanizedText = finalRoma,
                 words = syntheticWords
             )
         }
@@ -335,5 +343,172 @@ object LyricParser {
             }
         }
         return best
+    }
+}
+
+/**
+ * 日语歌词本地罗马音兜底转换器（当网易云未提供 romalrc/yromalrc 时，
+ * 自动将假名及高频日语词转为 Hepburn 罗马音，确保所有日语歌曲均支持「音」切换）
+ */
+private object JapaneseRomajiConverter {
+    private val KANA_REGEX = Regex("[\\u3040-\\u30FF]")
+
+    private val COMMON_WORDS = listOf(
+        "ありがとう" to "arigatou", "ごめんなさい" to "gomennasai", "大丈夫" to "daijoubu",
+        "大好き" to "daisuki", "大切" to "taisetsu", "本当" to "hontou", "絶対" to "zettai",
+        "永遠" to "eien", "瞬間" to "shunkan", "記憶" to "kioku", "運命" to "unmei",
+        "奇跡" to "kiseki", "魔法" to "mahou", "天使" to "tenshi", "悪魔" to "akuma",
+        "少女" to "shoujo", "少年" to "shounen", "大人" to "otona", "子供" to "kodomo",
+        "世界" to "sekai", "時間" to "jikan", "未来" to "mirai", "過去" to "kako",
+        "明日" to "ashita", "昨日" to "kinou", "今日" to "kyou", "毎日" to "mainichi",
+        "言葉" to "kotoba", "名前" to "namae", "笑顔" to "egao", "秘密" to "himitsu",
+        "孤独" to "kodoku", "病気" to "byouki", "一人" to "hitori", "二人" to "futari",
+        "全部" to "zenbu", "部屋" to "heya", "電車" to "densha", "季節" to "kisetsu",
+        "太陽" to "taiyou", "綺麗" to "kirei", "可愛" to "kawai", "貴方" to "anata",
+        "私" to "watashi", "君" to "kimi", "僕" to "boku", "俺" to "ore", "愛" to "ai",
+        "恋" to "koi", "心" to "kokoro", "涙" to "namida", "空" to "sora", "夜" to "yoru",
+        "朝" to "asa", "夢" to "yume", "光" to "hikari", "闇" to "yami", "風" to "kaze",
+        "雨" to "ame", "雪" to "yuki", "花" to "hana", "星" to "hoshi", "月" to "tsuki",
+        "海" to "umi", "今" to "ima", "声" to "koe", "歌" to "uta", "嘘" to "uso",
+        "薬" to "kusuri", "寝" to "ne", "頃" to "koro", "違" to "chiga", "気" to "ki",
+        "頭" to "atama", "目" to "me", "手" to "te", "胸" to "mune", "傷" to "kizu",
+        "痛" to "ita", "泣" to "na", "笑" to "wara", "走" to "hashi", "歩" to "aru",
+        "飛" to "to", "見" to "mi", "聞" to "ki", "言" to "i", "思" to "omo", "知" to "shi",
+        "忘" to "wasu", "消" to "ki", "残" to "noko", "届" to "todo", "探" to "saga",
+        "待" to "ma", "抱" to "da", "触" to "fu", "守" to "mamo", "信" to "shin",
+        "願" to "nega", "祈" to "ino", "変" to "ka", "終" to "owa", "始" to "haji",
+        "生" to "i", "死" to "shi", "好" to "su", "嫌" to "kira", "寂" to "sabi",
+        "悲" to "kana", "嬉" to "ure", "優" to "yasa", "強" to "tsuyo", "弱" to "yowa",
+        "甘" to "ama", "苦" to "kuru", "白" to "shiro", "黒" to "kuro", "赤" to "aka",
+        "青" to "ao", "誰" to "dare", "何" to "nani", "窓" to "mado", "街" to "machi",
+        "道" to "michi", "橋" to "hashi", "駅" to "eki", "春" to "haru", "夏" to "natsu",
+        "秋" to "aki", "冬" to "fuyu", "桜" to "sakura", "虹" to "niji", "雲" to "kumo",
+        "翼" to "tsubasa", "羽" to "hane", "音" to "oto", "色" to "iro", "影" to "kage",
+        "鏡" to "kagami", "鍵" to "kagi", "扉" to "tobira", "鐘" to "kane", "炎" to "honoo",
+        "水" to "mizu", "火" to "hi", "森" to "mori", "山" to "yama", "川" to "kawa",
+        "神" to "kami", "人" to "hito", "命" to "inochi", "魂" to "tamashii", "幸" to "shiawa"
+    )
+
+    private val DIGRAPHS = mapOf(
+        "きゃ" to "kya", "きゅ" to "kyu", "きょ" to "kyo",
+        "しゃ" to "sha", "しゅ" to "shu", "しょ" to "sho", "しぇ" to "she",
+        "ちゃ" to "cha", "ちゅ" to "chu", "ちょ" to "cho", "ちぇ" to "che",
+        "にゃ" to "nya", "にゅ" to "nyu", "にょ" to "nyo",
+        "ひゃ" to "hya", "ひゅ" to "hyu", "ひょ" to "hyo",
+        "みゃ" to "mya", "みゅ" to "myu", "みょ" to "myo",
+        "りゃ" to "rya", "りゅ" to "ryu", "りょ" to "ryo",
+        "ぎゃ" to "gya", "ぎゅ" to "gyu", "ぎょ" to "gyo",
+        "じゃ" to "ja", "じゅ" to "ju", "じょ" to "jo", "じぇ" to "je",
+        "びゃ" to "bya", "びゅ" to "byu", "びょ" to "byo",
+        "ぴゃ" to "pya", "ぴゅ" to "pyu", "ぴょ" to "pyo",
+        "てぃ" to "ti", "でぃ" to "di", "ふぁ" to "fa", "ふぃ" to "fi",
+        "ふぇ" to "fe", "ふぉ" to "fo", "うぃ" to "wi", "うぇ" to "we",
+        "うぉ" to "wo", "ゔぁ" to "va", "ゔぃ" to "vi", "ゔぇ" to "ve", "ゔぉ" to "vo"
+    )
+
+    private val MONOGRAPHS = mapOf(
+        'あ' to "a", 'い' to "i", 'う' to "u", 'え' to "e", 'お' to "o",
+        'か' to "ka", 'き' to "ki", 'く' to "ku", 'け' to "ke", 'こ' to "ko",
+        'さ' to "sa", 'し' to "shi", 'す' to "su", 'せ' to "se", 'そ' to "so",
+        'た' to "ta", 'ち' to "chi", 'つ' to "tsu", 'て' to "te", 'と' to "to",
+        'な' to "na", 'に' to "ni", 'ぬ' to "nu", 'ね' to "ne", 'の' to "no",
+        'は' to "ha", 'ひ' to "hi", 'ふ' to "fu", 'へ' to "he", 'ほ' to "ho",
+        'ま' to "ma", 'み' to "mi", 'む' to "mu", 'め' to "me", 'も' to "mo",
+        'や' to "ya", 'ゆ' to "yu", 'よ' to "yo",
+        'ら' to "ra", 'り' to "ri", 'る' to "ru", 'れ' to "re", 'ろ' to "ro",
+        'わ' to "wa", 'ゐ' to "wi", 'ゑ' to "we", 'を' to "o", 'ん' to "n",
+        'が' to "ga", 'ぎ' to "gi", 'ぐ' to "gu", 'げ' to "ge", 'ご' to "go",
+        'ざ' to "za", 'じ' to "ji", 'ず' to "zu", 'ぜ' to "ze", 'ぞ' to "zo",
+        'だ' to "da", 'ぢ' to "ji", 'づ' to "zu", 'で' to "de", 'ど' to "do",
+        'ば' to "ba", 'び' to "bi", 'ぶ' to "bu", 'べ' to "be", 'ぼ' to "bo",
+        'ぱ' to "pa", 'ぴ' to "pi", 'ぷ' to "pu", 'ぺ' to "pe", 'ぽ' to "po",
+        'ぁ' to "a", 'ぃ' to "i", 'ぅ' to "u", 'ぇ' to "e", 'ぉ' to "o",
+        'ゃ' to "ya", 'ゅ' to "yu", 'ょ' to "yo", 'ゔ' to "vu"
+    )
+
+    fun containsKana(text: String): Boolean = KANA_REGEX.containsMatchIn(text)
+
+    private fun katakanaToHiragana(c: Char): Char =
+        if (c in '\u30A1'..'\u30F6') (c.code - 0x60).toChar() else c
+
+    fun toRomaji(rawLine: String): String? {
+        val trimmed = rawLine.trim()
+        if (trimmed.isEmpty() || !containsKana(trimmed)) return null
+
+        val norm = buildString(trimmed.length) {
+            for (ch in trimmed) append(katakanaToHiragana(ch))
+        }
+
+        val sb = StringBuilder(norm.length * 2)
+        var i = 0
+        var doubleNext = false
+        while (i < norm.length) {
+            var matchedWord: String? = null
+            var matchedLen = 0
+            for ((jp, roma) in COMMON_WORDS) {
+                if (norm.startsWith(jp, i)) {
+                    matchedWord = roma
+                    matchedLen = jp.length
+                    break
+                }
+            }
+            if (matchedWord != null) {
+                if (sb.isNotEmpty() && sb.last() != ' ') sb.append(' ')
+                if (doubleNext && matchedWord.isNotEmpty()) {
+                    sb.append(matchedWord.first())
+                    doubleNext = false
+                }
+                sb.append(matchedWord)
+                sb.append(' ')
+                i += matchedLen
+                continue
+            }
+
+            val c = norm[i]
+            if (c == 'っ') {
+                doubleNext = true
+                i++
+                continue
+            }
+            if (c == 'ー') {
+                val lastVowel = sb.lastOrNull()?.takeIf { it in "aeiou" }
+                if (lastVowel != null) sb.append(lastVowel)
+                i++
+                continue
+            }
+            if (i + 1 < norm.length) {
+                val pair = norm.substring(i, i + 2)
+                val di = DIGRAPHS[pair]
+                if (di != null) {
+                    if (doubleNext) {
+                        sb.append(if (di.startsWith("ch")) 't' else di.first())
+                        doubleNext = false
+                    }
+                    sb.append(di)
+                    i += 2
+                    continue
+                }
+            }
+            val mono = MONOGRAPHS[c]
+            if (mono != null) {
+                if (doubleNext) {
+                    sb.append(if (mono.startsWith("ch")) 't' else mono.first())
+                    doubleNext = false
+                }
+                sb.append(mono)
+                i++
+                continue
+            }
+            doubleNext = false
+            when {
+                c.isWhitespace() || c == '　' -> if (sb.isNotEmpty() && sb.last() != ' ') sb.append(' ')
+                c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in ".,!?'-()~" -> sb.append(c)
+                else -> {
+                    if (sb.isNotEmpty() && sb.last() != ' ') sb.append(' ')
+                }
+            }
+            i++
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim().takeIf { it.any(Char::isLetter) }
     }
 }
