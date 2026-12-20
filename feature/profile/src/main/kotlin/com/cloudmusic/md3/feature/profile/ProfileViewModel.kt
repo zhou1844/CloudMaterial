@@ -1,5 +1,6 @@
 package com.cloudmusic.md3.feature.profile
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.lifecycle.ViewModel
@@ -18,6 +19,7 @@ import com.cloudmusic.md3.core.ncm.api.QrLoginStatus
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,6 +61,7 @@ data class LoginUiState(
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val ncmClient: NcmClient,
     private val accountRepo: AccountRepository,
     private val accountDao: com.cloudmusic.md3.core.database.dao.AccountDao,
@@ -140,10 +143,26 @@ class ProfileViewModel @Inject constructor(
 
     fun refreshUnreadMessages() {
         viewModelScope.launch {
-            if (ncmClient.isLoggedIn) {
-                _unreadMessageCount.value = runCatching {
+            val uid = profile.value?.userId ?: 0L
+            if (ncmClient.isLoggedIn && uid > 0L) {
+                val rawUnread = runCatching {
                     ncmClient.account.fetchUnreadMessageCount()
                 }.getOrDefault(com.cloudmusic.md3.core.model.MessageUnreadCount())
+                val convs = runCatching { ncmClient.account.fetchPrivateConversations(limit = 30) }.getOrDefault(emptyList())
+                val effectivePrivate = convs.sumOf { conv ->
+                    if (conv.newMsgCount > 0 && MessageReadStore.isConversationRead(appContext, uid, conv.userId, conv.lastMsgTimeMs)) {
+                        0
+                    } else {
+                        conv.newMsgCount.coerceAtLeast(0)
+                    }
+                }
+                val effectiveComment = if (rawUnread.commentCount > 0 && MessageReadStore.isCommentsRead(appContext, uid, 0L)) 0 else rawUnread.commentCount
+                val effectiveNotice = if (rawUnread.noticeCount > 0 && MessageReadStore.isNoticesRead(appContext, uid, 0L)) 0 else rawUnread.noticeCount
+                _unreadMessageCount.value = com.cloudmusic.md3.core.model.MessageUnreadCount(
+                    privateMsgCount = effectivePrivate,
+                    commentCount = effectiveComment,
+                    noticeCount = effectiveNotice
+                )
             } else {
                 _unreadMessageCount.value = com.cloudmusic.md3.core.model.MessageUnreadCount()
             }

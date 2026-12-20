@@ -1,5 +1,6 @@
 package com.cloudmusic.md3.feature.profile
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -87,6 +88,7 @@ import com.cloudmusic.md3.core.model.ReceivedCommentMessage
 import com.cloudmusic.md3.core.model.ReceivedNoticeMessage
 import com.cloudmusic.md3.core.ncm.NcmClient
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -131,12 +133,62 @@ data class MessagesUiState(
     val errorMessage: String? = null
 )
 
+/** 本地消息已读水位线持久化（按账号隔离，彻底解决已看私信/评论/通知红点回弹） */
+internal object MessageReadStore {
+    private const val PREFS_NAME = "cloudmusic_msg_read_marks"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun markConversationRead(context: Context, accountUid: Long, peerUid: Long, lastMsgTimeMs: Long) {
+        if (accountUid <= 0L || peerUid <= 0L) return
+        val key = "conv_${accountUid}_$peerUid"
+        val p = prefs(context)
+        val watermark = maxOf(lastMsgTimeMs, System.currentTimeMillis(), p.getLong(key, 0L))
+        p.edit().putLong(key, watermark).apply()
+    }
+
+    fun isConversationRead(context: Context, accountUid: Long, peerUid: Long, lastMsgTimeMs: Long): Boolean {
+        if (accountUid <= 0L || peerUid <= 0L) return false
+        val watermark = prefs(context).getLong("conv_${accountUid}_$peerUid", 0L)
+        return watermark > 0L && lastMsgTimeMs <= watermark
+    }
+
+    fun markCommentsRead(context: Context, accountUid: Long, latestTimeMs: Long) {
+        if (accountUid <= 0L) return
+        val key = "comments_$accountUid"
+        val p = prefs(context)
+        p.edit().putLong(key, maxOf(latestTimeMs, System.currentTimeMillis(), p.getLong(key, 0L))).apply()
+    }
+
+    fun isCommentsRead(context: Context, accountUid: Long, latestTimeMs: Long): Boolean {
+        if (accountUid <= 0L) return false
+        val watermark = prefs(context).getLong("comments_$accountUid", 0L)
+        return watermark > 0L && latestTimeMs <= watermark
+    }
+
+    fun markNoticesRead(context: Context, accountUid: Long, latestTimeMs: Long) {
+        if (accountUid <= 0L) return
+        val key = "notices_$accountUid"
+        val p = prefs(context)
+        p.edit().putLong(key, maxOf(latestTimeMs, System.currentTimeMillis(), p.getLong(key, 0L))).apply()
+    }
+
+    fun isNoticesRead(context: Context, accountUid: Long, latestTimeMs: Long): Boolean {
+        if (accountUid <= 0L) return false
+        val watermark = prefs(context).getLong("notices_$accountUid", 0L)
+        return watermark > 0L && latestTimeMs <= watermark
+    }
+}
+
 @HiltViewModel
 class MessagesViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val ncmClient: NcmClient,
     private val accountRepo: AccountRepository
 ) : ViewModel() {
     private val log = CloudLogger.tagged("feature:messages")
+    private var currentAccountUid: Long = 0L
 
     private val _uiState = MutableStateFlow(MessagesUiState())
     val uiState: StateFlow<MessagesUiState> = _uiState.asStateFlow()
@@ -153,10 +205,18 @@ class MessagesViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val myUid = accountRepo.profile.first()?.userId ?: 0L
-            val unread = runCatching { ncmClient.account.fetchUnreadMessageCount() }.getOrDefault(MessageUnreadCount())
-            val convs = runCatching { ncmClient.account.fetchPrivateConversations() }.getOrElse {
+            currentAccountUid = myUid
+            val rawUnread = runCatching { ncmClient.account.fetchUnreadMessageCount() }.getOrDefault(MessageUnreadCount())
+            val rawConvs = runCatching { ncmClient.account.fetchPrivateConversations() }.getOrElse {
                 log.w("Fetch private conversations failed: ${it.message}")
                 emptyList()
+            }
+            val convs = rawConvs.map { conv ->
+                if (conv.newMsgCount > 0 && MessageReadStore.isConversationRead(appContext, myUid, conv.userId, conv.lastMsgTimeMs)) {
+                    conv.copy(newMsgCount = 0)
+                } else {
+                    conv
+                }
             }
             val comments = if (myUid > 0L) {
                 runCatching { ncmClient.account.fetchReceivedComments(myUid) }.getOrElse {
@@ -168,10 +228,21 @@ class MessagesViewModel @Inject constructor(
                 log.w("Fetch notice messages failed: ${it.message}")
                 emptyList()
             }
+
+            val latestCommentTime = comments.maxOfOrNull { it.timeMs } ?: 0L
+            val latestNoticeTime = notices.maxOfOrNull { it.timeMs } ?: 0L
+            val effectivePrivateUnread = convs.sumOf { it.newMsgCount.coerceAtLeast(0) }
+            val effectiveCommentUnread = if (rawUnread.commentCount > 0 && MessageReadStore.isCommentsRead(appContext, myUid, latestCommentTime)) 0 else rawUnread.commentCount
+            val effectiveNoticeUnread = if (rawUnread.noticeCount > 0 && MessageReadStore.isNoticesRead(appContext, myUid, latestNoticeTime)) 0 else rawUnread.noticeCount
+
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    unreadCount = unread,
+                    unreadCount = MessageUnreadCount(
+                        privateMsgCount = effectivePrivateUnread,
+                        commentCount = effectiveCommentUnread,
+                        noticeCount = effectiveNoticeUnread
+                    ),
                     conversations = convs,
                     comments = comments,
                     notices = notices
@@ -180,14 +251,16 @@ class MessagesViewModel @Inject constructor(
         }
     }
 
-    /** 点进私信会话后立刻清除该会话与顶部的未读红点 */
+    /** 点进私信会话后立刻持久化已读水位并清除红点 */
     fun openChat(peer: PrivateConversation) {
-        val clearedDelta = peer.newMsgCount.coerceAtLeast(0)
+        if (currentAccountUid > 0L) {
+            MessageReadStore.markConversationRead(appContext, currentAccountUid, peer.userId, peer.lastMsgTimeMs)
+        }
         _uiState.update { cur ->
             val updatedConvs = cur.conversations.map { conv ->
                 if (conv.userId == peer.userId) conv.copy(newMsgCount = 0) else conv
             }
-            val nextPrivateUnread = (cur.unreadCount.privateMsgCount - clearedDelta).coerceAtLeast(0)
+            val nextPrivateUnread = updatedConvs.sumOf { it.newMsgCount.coerceAtLeast(0) }
             cur.copy(
                 conversations = updatedConvs,
                 unreadCount = cur.unreadCount.copy(privateMsgCount = nextPrivateUnread),
@@ -201,21 +274,20 @@ class MessagesViewModel @Inject constructor(
 
     fun closeChat() {
         _uiState.update { it.copy(activeChatPeer = null, chatMessages = emptyList(), isLoadingChat = false) }
-        // 静默同步服务端最新未读数，确保红点状态一致
-        viewModelScope.launch {
-            val unread = runCatching { ncmClient.account.fetchUnreadMessageCount() }.getOrNull()
-            if (unread != null) {
-                _uiState.update { it.copy(unreadCount = unread) }
-            }
-        }
     }
 
     fun markTabRead(tabIndex: Int) {
-        _uiState.update { cur ->
-            when (tabIndex) {
-                1 -> cur.copy(unreadCount = cur.unreadCount.copy(commentCount = 0))
-                2 -> cur.copy(unreadCount = cur.unreadCount.copy(noticeCount = 0))
-                else -> cur
+        val state = _uiState.value
+        when (tabIndex) {
+            1 -> {
+                val latest = state.comments.maxOfOrNull { it.timeMs } ?: 0L
+                MessageReadStore.markCommentsRead(appContext, currentAccountUid, latest)
+                _uiState.update { it.copy(unreadCount = it.unreadCount.copy(commentCount = 0)) }
+            }
+            2 -> {
+                val latest = state.notices.maxOfOrNull { it.timeMs } ?: 0L
+                MessageReadStore.markNoticesRead(appContext, currentAccountUid, latest)
+                _uiState.update { it.copy(unreadCount = it.unreadCount.copy(noticeCount = 0)) }
             }
         }
     }
@@ -345,7 +417,7 @@ class MessagesViewModel @Inject constructor(
                 _uiState.update { it.copy(standaloneComment = it.standaloneComment?.copy(isLoadingMore = true)) }
             }
 
-            // 定位目标评论及其上一级楼层（如果是回复，优先拉取父楼层并自动展开）
+            // 定位目标评论及其上一级楼层（补全 ownerComment 的 replyCount，自动展开子评论）
             var locatedOwner: CommentItem? = null
             var locatedReplies: List<CommentItem>? = null
             if (reset && locateParentId > 0L) {
@@ -354,15 +426,39 @@ class MessagesViewModel @Inject constructor(
                 }.getOrNull()
                 val owner = floorPage?.ownerComment
                 if (owner != null) {
-                    locatedOwner = owner
-                    if (locateTargetId > 0L && locateTargetId != owner.commentId) {
-                        locatedReplies = floorPage.replies
+                    var mergedReplies = floorPage.replies
+                    // 若目标子评论不在第一页且还有更多楼层回复，追拉一页尝试命中目标回复
+                    if (locateTargetId > 0L &&
+                        locateTargetId != owner.commentId &&
+                        mergedReplies.none { it.commentId == locateTargetId } &&
+                        floorPage.hasMore &&
+                        floorPage.nextTime > 0L
+                    ) {
+                        val page2 = runCatching {
+                            ncmClient.comment.fetchCommentFloor(songId, locateParentId, time = floorPage.nextTime, limit = 30)
+                        }.getOrNull()
+                        if (page2 != null && page2.replies.isNotEmpty()) {
+                            val seen = mergedReplies.map { it.commentId }.toHashSet()
+                            mergedReplies = mergedReplies + page2.replies.filter { seen.add(it.commentId) }
+                        }
+                    }
+                    val totalReplies = maxOf(owner.replyCount, floorPage.totalCount, mergedReplies.size)
+                    locatedOwner = owner.copy(replyCount = totalReplies)
+                    if (mergedReplies.isNotEmpty()) {
+                        locatedReplies = mergedReplies
                     }
                 } else if (locateTargetId > 0L && locateTargetId != locateParentId) {
                     val fallbackPage = runCatching {
                         ncmClient.comment.fetchCommentFloor(songId, locateTargetId, limit = 20)
                     }.getOrNull()
-                    locatedOwner = fallbackPage?.ownerComment
+                    val fbOwner = fallbackPage?.ownerComment
+                    if (fbOwner != null) {
+                        val totalReplies = maxOf(fbOwner.replyCount, fallbackPage.totalCount, fallbackPage.replies.size)
+                        locatedOwner = fbOwner.copy(replyCount = totalReplies)
+                        if (fallbackPage.replies.isNotEmpty()) {
+                            locatedReplies = fallbackPage.replies
+                        }
+                    }
                 }
             }
 
@@ -1270,9 +1366,9 @@ private fun StandaloneSongCommentsView(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (item.replyCount > 0) {
-                                    val expanded = state.expandedReplies[item.commentId]
-                                    val loadingFloor = item.commentId in state.loadingFloorIds
+                                val expanded = state.expandedReplies[item.commentId]
+                                val loadingFloor = item.commentId in state.loadingFloorIds
+                                if (item.replyCount > 0 || !expanded.isNullOrEmpty()) {
                                     Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = when {
@@ -1427,12 +1523,7 @@ private fun PrivateChatView(
 ) {
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
-        }
-    }
+    val reversedMessages = remember(messages) { messages.asReversed() }
 
     Column(
         modifier = Modifier
@@ -1480,11 +1571,12 @@ private fun PrivateChatView(
             } else {
                 LazyColumn(
                     state = listState,
+                    reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(messages, key = { "${it.id}_${it.timeMs}" }) { msg ->
+                    items(reversedMessages, key = { "${it.id}_${it.timeMs}" }) { msg ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = if (msg.isFromMe) Arrangement.End else Arrangement.Start,
