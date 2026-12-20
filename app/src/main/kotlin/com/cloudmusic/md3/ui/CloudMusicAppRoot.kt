@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -91,6 +92,7 @@ fun CloudMusicAppRoot(
     val motion = LocalMotionConfig.current
 
     var showFullPlayer by remember { mutableStateOf(false) }
+    var resetToCoverTick by remember { mutableIntStateOf(0) }
     // 预热 PlayerViewModel，避免首次点击歌曲展开播放页时在动画首帧冷初始化 Hilt 与 Flow
     val sharedPlayerViewModel: PlayerViewModel = hiltViewModel()
 
@@ -101,6 +103,7 @@ fun CloudMusicAppRoot(
     DisposableEffect(playerController) {
         playerController.onExternalPlayStarted = {
             if (latestAutoOpen && latestRoute != TopLevelDestination.ROAM.route && !latestShowPlayer) {
+                resetToCoverTick += 1
                 showFullPlayer = true
             }
         }
@@ -423,6 +426,7 @@ fun CloudMusicAppRoot(
                     },
                     initialOpenComments = pendingReopenComments,
                     onConsumeInitialOpenComments = { pendingReopenComments = false },
+                    resetToCoverTick = resetToCoverTick,
                     isVisible = showFullPlayer,
                     isActiveOverlay = isPlayerOverlayActive,
                     viewModel = sharedPlayerViewModel

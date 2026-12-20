@@ -133,6 +133,7 @@ fun FullPlayerScreen(
     onOpenUserProfileFromComments: (Long) -> Unit = onOpenUserProfile,
     initialOpenComments: Boolean = false,
     onConsumeInitialOpenComments: () -> Unit = {},
+    resetToCoverTick: Int = 0,
     isVisible: Boolean = true,
     isActiveOverlay: Boolean = true,
     isRoamMode: Boolean = false,
@@ -175,8 +176,8 @@ fun FullPlayerScreen(
         label = "coverPlayScale"
     )
 
-    // 封面与左上角持久封面+歌词切换状态及底部弹窗开关
-    var showLyrics by remember { mutableStateOf(false) }
+    // 封面与左上角持久封面+歌词切换状态（每次点击歌曲打开播放页时同步重置为封面页，绝不闪现歌词页）
+    var showLyrics by remember(resetToCoverTick) { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadQualitySheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
