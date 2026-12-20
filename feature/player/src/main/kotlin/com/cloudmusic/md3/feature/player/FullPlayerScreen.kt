@@ -98,8 +98,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -120,7 +118,6 @@ import com.cloudmusic.md3.core.designsystem.components.CreatePlaylistDialog
 import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
 import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.designsystem.components.ImageCropDialog
-import com.cloudmusic.md3.core.designsystem.components.TrackCoverOriginRegistry
 import com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl
 import com.cloudmusic.md3.core.designsystem.theme.LocalAlbumPalette
 import com.cloudmusic.md3.core.model.ChorusSegment
@@ -142,8 +139,6 @@ fun FullPlayerScreen(
     isVisible: Boolean = true,
     isActiveOverlay: Boolean = true,
     freezeHighFreqTicks: Boolean = false,
-    hideMainCoverForHero: Boolean = false,
-    onLyricsModeChanged: (Boolean) -> Unit = {},
     isRoamMode: Boolean = false,
     onFmDislike: (() -> Unit)? = null,
     onFmPrevious: (() -> Unit)? = null,
@@ -187,9 +182,6 @@ fun FullPlayerScreen(
 
     // 封面与左上角持久封面+歌词切换状态（每次点击歌曲打开播放页时同步重置为封面页，绝不闪现歌词页）
     var showLyrics by remember(resetToCoverTick) { mutableStateOf(false) }
-    LaunchedEffect(showLyrics) {
-        onLyricsModeChanged(showLyrics)
-    }
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadQualitySheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
@@ -414,16 +406,9 @@ fun FullPlayerScreen(
                                         )
                                         .fillMaxWidth(0.84f)
                                         .aspectRatio(1f)
-                                        .onGloballyPositioned { coords ->
-                                            // 仅在播放页完全展开静止时采样大封面精确屏幕坐标，供下次封面飞行精准落点
-                                            if (isVisible && !freezeHighFreqTicks && !isRoamMode && coords.isAttached) {
-                                                TrackCoverOriginRegistry.playerCoverTargetRect = coords.boundsInRoot()
-                                            }
-                                        }
                                         .graphicsLayer {
                                             scaleX = coverPlayScale
                                             scaleY = coverPlayScale
-                                            alpha = if (hideMainCoverForHero) 0f else 1f
                                         }
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
@@ -934,7 +919,7 @@ fun FullPlayerScreen(
                     onLikeInlineReply = { parentId, reply -> viewModel.toggleInlineReplyLike(parentId, reply) },
                     onSaveScrollPosition = { idx, offset -> viewModel.saveCommentsScrollPosition(idx, offset) },
                     onOpenAuthorProfile = { uid ->
-                        showCommentsSheet = false
+                        // 保持评论区展开态，返回时直接原位呈现，不再重播进入播放页和打开评论区动画
                         onOpenUserProfileFromComments(uid)
                     },
                     onSubmit = { viewModel.submitComment(it) }

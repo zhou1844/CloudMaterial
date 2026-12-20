@@ -205,16 +205,10 @@ fun QualityBadgePill(
     }
 }
 
-/** 记录最近一次点击歌曲封面的屏幕坐标与图片链接，以及播放页大封面的目标坐标，供封面飞行展开动效使用 */
+/** 记录最近一次点击歌曲封面的屏幕坐标区域，供播放页从封面位置展开动效使用 */
 object TrackCoverOriginRegistry {
     @Volatile
     var lastClickedCoverRect: Rect? = null
-    @Volatile
-    var lastClickedCoverUrl: String? = null
-    @Volatile
-    var lastClickedTrackId: Long = 0L
-    @Volatile
-    var playerCoverTargetRect: Rect? = null
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -254,8 +248,6 @@ fun TrackRowItem(
                 onClick = {
                     if (!selectionMode) {
                         TrackCoverOriginRegistry.lastClickedCoverRect = coverBoundsRef[0]
-                        TrackCoverOriginRegistry.lastClickedCoverUrl = track.coverUrl
-                        TrackCoverOriginRegistry.lastClickedTrackId = track.id
                     }
                     onClick()
                 },
