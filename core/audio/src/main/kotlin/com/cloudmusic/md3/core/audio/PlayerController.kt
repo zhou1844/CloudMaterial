@@ -598,6 +598,7 @@ class PlayerController @Inject constructor(
         recordLocalPlayHistory(track)
 
         loadTrackJob = scope.launch {
+            val loadStartMs = System.currentTimeMillis()
             try {
                 val localRecord = withContext(Dispatchers.IO) { downloadDao.getByTrackId(track.id) }
                 val offlineLyrics = localRecord?.lyricsJson?.let { raw ->
@@ -646,6 +647,12 @@ class PlayerController @Inject constructor(
                     .setUri(resolvedUrl.url)
                     .setMediaMetadata(mediaMetadata)
                     .build()
+
+                // 避开点击歌曲展开播放页的前 260ms 主线程动画关键帧，防止 ExoPlayer/MediaCodec 初始化阻塞掉帧
+                val elapsedMs = System.currentTimeMillis() - loadStartMs
+                if (elapsedMs < 260L) {
+                    delay(260L - elapsedMs)
+                }
 
                 ensureServiceStarted()
                 exoPlayer.setMediaItem(mediaItem, startPositionMs)

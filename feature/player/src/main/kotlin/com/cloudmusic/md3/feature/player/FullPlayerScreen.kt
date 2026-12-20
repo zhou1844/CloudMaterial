@@ -175,7 +175,7 @@ fun FullPlayerScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val coverPlayScale by animateFloatAsState(
-        targetValue = if (playerState.isPlaying) 1.0f else 0.90f,
+        targetValue = if (playerState.isPlaying || freezeHighFreqTicks) 1.0f else 0.90f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
         label = "coverPlayScale"
     )

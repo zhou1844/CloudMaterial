@@ -179,9 +179,9 @@ fun CloudMusicAppRoot(
             if (snapFullPlayerInstantly) {
                 snap()
             } else if (targetState) {
-                spring(dampingRatio = 0.88f, stiffness = 270f, visibilityThreshold = 0.0005f)
+                spring(dampingRatio = 0.88f, stiffness = 310f, visibilityThreshold = 0.0005f)
             } else {
-                spring(dampingRatio = 0.92f, stiffness = 330f, visibilityThreshold = 0.0005f)
+                spring(dampingRatio = 0.92f, stiffness = 350f, visibilityThreshold = 0.0005f)
             }
         },
         label = "playerCoverExpand"
@@ -543,11 +543,8 @@ fun CloudMusicAppRoot(
                             shadowElevation = 0f
                             clip = false
                         }
-                        compositingStrategy = if (playerTransition.isRunning) {
-                            CompositingStrategy.Offscreen
-                        } else {
-                            CompositingStrategy.Auto
-                        }
+                        // 使用 Auto 避免首帧分配 10MB 离屏 FBO 纹理造成卡顿
+                        compositingStrategy = CompositingStrategy.Auto
                     }
             ) {
                 FullPlayerScreen(
