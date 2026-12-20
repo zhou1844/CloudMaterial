@@ -868,8 +868,12 @@ class AccountApi(private val client: NcmHttpClient) {
                 parseResourceNameFromJson(resourceJsonStr)
             }
             val songId = extractSongIdFromCommentMessage(obj, resourceJsonStr)
+            val commentId = obj.long("commetId") ?: obj.long("commentId") ?: 0L
+            val parentId = obj.long("parentCommentId")?.takeIf { it > 0L }
+                ?: obj.long("beRepliedCommentId")?.takeIf { it > 0L }
+                ?: 0L
             ReceivedCommentMessage(
-                id = obj.long("commetId") ?: obj.long("commentId") ?: obj.long("time") ?: 0L,
+                id = commentId.takeIf { it > 0L } ?: obj.long("time") ?: 0L,
                 userId = uid,
                 nickname = user?.str("nickname") ?: "云村乐迷",
                 avatarUrl = normalizeHttps(user?.str("avatarUrl")).orEmpty(),
@@ -877,6 +881,8 @@ class AccountApi(private val client: NcmHttpClient) {
                 beRepliedContent = obj.str("beRepliedContent").orEmpty(),
                 resourceName = resourceName,
                 songId = songId,
+                targetCommentId = commentId,
+                parentCommentId = parentId,
                 timeMs = obj.long("time") ?: 0L,
                 isVip = isVip,
                 vipLevel = vipLevel
@@ -934,6 +940,10 @@ class AccountApi(private val client: NcmHttpClient) {
             val noticeSongName = commentObj?.str("resourceName").orEmpty().ifBlank {
                 noticeObj?.obj("track")?.str("name").orEmpty()
             }
+            val noticeCommentId = commentObj?.long("commentId") ?: 0L
+            val noticeParentId = commentObj?.long("parentCommentId")?.takeIf { it > 0L }
+                ?: commentObj?.long("beRepliedCommentId")?.takeIf { it > 0L }
+                ?: 0L
             ReceivedNoticeMessage(
                 id = obj.long("id") ?: obj.long("time") ?: 0L,
                 userId = uid,
@@ -943,6 +953,8 @@ class AccountApi(private val client: NcmHttpClient) {
                 detailText = detailText,
                 songId = noticeSongId,
                 songName = noticeSongName,
+                targetCommentId = noticeCommentId,
+                parentCommentId = noticeParentId,
                 timeMs = obj.long("time") ?: 0L,
                 isLikeNotice = isLike
             )

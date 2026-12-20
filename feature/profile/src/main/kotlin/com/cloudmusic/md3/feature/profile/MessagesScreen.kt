@@ -1,6 +1,7 @@
 package com.cloudmusic.md3.feature.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -97,13 +98,15 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
-/** 独立歌曲评论区状态（不切歌、不影响当前播放） */
+/** 独立歌曲评论区状态（支持精准定位目标评论与上一级楼层） */
 data class StandaloneCommentState(
     val songId: Long = 0L,
     val songName: String = "",
     val sortType: CommentSortType = CommentSortType.HOT,
     val totalCount: Int = 0,
     val comments: List<CommentItem> = emptyList(),
+    val locatedParentCommentId: Long = 0L,
+    val locatedTargetCommentId: Long = 0L,
     val hasMore: Boolean = false,
     val nextPageNo: Int = 1,
     val cursor: String? = null,
@@ -267,23 +270,37 @@ class MessagesViewModel @Inject constructor(
 
     // ==================== 独立歌曲评论区（不播放/不切歌） ====================
 
-    fun openStandaloneSongComments(songId: Long, songName: String) {
+    fun openStandaloneSongComments(
+        songId: Long,
+        songName: String,
+        targetCommentId: Long = 0L,
+        parentCommentId: Long = 0L
+    ) {
         if (songId <= 0L) {
             DynamicIslandNotifier.post("暂不支持跳转该类型评论", type = DynamicPillType.ERROR, durationMs = 2000L)
             return
         }
         val title = songName.ifBlank { "歌曲评论区" }
+        val anchorParentId = if (parentCommentId > 0L) parentCommentId else targetCommentId
         _uiState.update {
             it.copy(
                 standaloneComment = StandaloneCommentState(
                     songId = songId,
                     songName = title,
                     sortType = CommentSortType.HOT,
+                    locatedParentCommentId = anchorParentId,
+                    locatedTargetCommentId = targetCommentId,
                     isLoading = true
                 )
             )
         }
-        fetchStandaloneComments(songId, CommentSortType.HOT, reset = true)
+        fetchStandaloneComments(
+            songId = songId,
+            sortType = CommentSortType.HOT,
+            reset = true,
+            locateParentId = anchorParentId,
+            locateTargetId = targetCommentId
+        )
     }
 
     fun closeStandaloneSongComments() {
@@ -313,7 +330,13 @@ class MessagesViewModel @Inject constructor(
         fetchStandaloneComments(cur.songId, cur.sortType, reset = false)
     }
 
-    private fun fetchStandaloneComments(songId: Long, sortType: CommentSortType, reset: Boolean) {
+    private fun fetchStandaloneComments(
+        songId: Long,
+        sortType: CommentSortType,
+        reset: Boolean,
+        locateParentId: Long = 0L,
+        locateTargetId: Long = 0L
+    ) {
         viewModelScope.launch {
             val snapshot = _uiState.value.standaloneComment ?: return@launch
             val pageNo = if (reset) 1 else snapshot.nextPageNo
@@ -321,6 +344,28 @@ class MessagesViewModel @Inject constructor(
             if (!reset) {
                 _uiState.update { it.copy(standaloneComment = it.standaloneComment?.copy(isLoadingMore = true)) }
             }
+
+            // 定位目标评论及其上一级楼层（如果是回复，优先拉取父楼层并自动展开）
+            var locatedOwner: CommentItem? = null
+            var locatedReplies: List<CommentItem>? = null
+            if (reset && locateParentId > 0L) {
+                val floorPage = runCatching {
+                    ncmClient.comment.fetchCommentFloor(songId, locateParentId, limit = 30)
+                }.getOrNull()
+                val owner = floorPage?.ownerComment
+                if (owner != null) {
+                    locatedOwner = owner
+                    if (locateTargetId > 0L && locateTargetId != owner.commentId) {
+                        locatedReplies = floorPage.replies
+                    }
+                } else if (locateTargetId > 0L && locateTargetId != locateParentId) {
+                    val fallbackPage = runCatching {
+                        ncmClient.comment.fetchCommentFloor(songId, locateTargetId, limit = 20)
+                    }.getOrNull()
+                    locatedOwner = fallbackPage?.ownerComment
+                }
+            }
+
             runCatching {
                 ncmClient.comment.fetchSongComments(
                     trackId = songId,
@@ -333,16 +378,27 @@ class MessagesViewModel @Inject constructor(
                 _uiState.update { state ->
                     val c = state.standaloneComment ?: return@update state
                     if (c.songId != songId || c.sortType != sortType) return@update state
-                    val merged = if (reset) {
-                        page.comments
+                    val baseList = if (reset) {
+                        if (locatedOwner != null) {
+                            listOf(locatedOwner) + page.comments.filterNot { it.commentId == locatedOwner.commentId }
+                        } else {
+                            page.comments
+                        }
                     } else {
                         val seen = c.comments.map { it.commentId }.toHashSet()
                         c.comments + page.comments.filter { seen.add(it.commentId) }
                     }
+                    val nextExpanded = if (reset && locatedOwner != null && !locatedReplies.isNullOrEmpty()) {
+                        c.expandedReplies + (locatedOwner.commentId to locatedReplies)
+                    } else {
+                        c.expandedReplies
+                    }
                     state.copy(
                         standaloneComment = c.copy(
-                            totalCount = page.totalCount.coerceAtLeast(merged.size),
-                            comments = merged,
+                            totalCount = page.totalCount.coerceAtLeast(baseList.size),
+                            comments = baseList,
+                            locatedParentCommentId = locatedOwner?.commentId ?: c.locatedParentCommentId,
+                            expandedReplies = nextExpanded,
                             hasMore = page.hasMore && page.comments.isNotEmpty(),
                             nextPageNo = pageNo + 1,
                             cursor = page.cursor,
@@ -600,15 +656,25 @@ fun MessagesScreen(
                 1 -> ReceivedCommentsList(
                     comments = state.comments,
                     onOpenUser = onOpenUserProfile,
-                    onOpenSongComments = { songId, songName ->
-                        viewModel.openStandaloneSongComments(songId, songName)
+                    onOpenSongComments = { item ->
+                        viewModel.openStandaloneSongComments(
+                            songId = item.songId,
+                            songName = item.resourceName,
+                            targetCommentId = item.targetCommentId,
+                            parentCommentId = item.parentCommentId
+                        )
                     }
                 )
                 2 -> ReceivedNoticesList(
                     notices = state.notices,
                     onOpenUser = onOpenUserProfile,
-                    onOpenSongComments = { songId, songName ->
-                        viewModel.openStandaloneSongComments(songId, songName)
+                    onOpenSongComments = { item ->
+                        viewModel.openStandaloneSongComments(
+                            songId = item.songId,
+                            songName = item.songName,
+                            targetCommentId = item.targetCommentId,
+                            parentCommentId = item.parentCommentId
+                        )
                     }
                 )
             }
@@ -774,7 +840,7 @@ private fun PrivateConversationsList(
 private fun ReceivedCommentsList(
     comments: List<ReceivedCommentMessage>,
     onOpenUser: (Long) -> Unit,
-    onOpenSongComments: (Long, String) -> Unit
+    onOpenSongComments: (ReceivedCommentMessage) -> Unit
 ) {
     if (comments.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -796,7 +862,7 @@ private fun ReceivedCommentsList(
                     .clip(RoundedCornerShape(20.dp))
                     .then(
                         if (item.songId > 0L) {
-                            Modifier.clickable { onOpenSongComments(item.songId, item.resourceName) }
+                            Modifier.clickable { onOpenSongComments(item) }
                         } else Modifier
                     )
             ) {
@@ -859,7 +925,7 @@ private fun ReceivedCommentsList(
                                 .clip(RoundedCornerShape(12.dp))
                                 .then(
                                     if (item.songId > 0L) {
-                                        Modifier.clickable { onOpenSongComments(item.songId, item.resourceName) }
+                                        Modifier.clickable { onOpenSongComments(item) }
                                     } else Modifier
                                 )
                         ) {
@@ -910,7 +976,7 @@ private fun ReceivedCommentsList(
 private fun ReceivedNoticesList(
     notices: List<ReceivedNoticeMessage>,
     onOpenUser: (Long) -> Unit,
-    onOpenSongComments: (Long, String) -> Unit
+    onOpenSongComments: (ReceivedNoticeMessage) -> Unit
 ) {
     if (notices.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -932,7 +998,7 @@ private fun ReceivedNoticesList(
                     .clip(RoundedCornerShape(20.dp))
                     .then(
                         if (item.songId > 0L) {
-                            Modifier.clickable { onOpenSongComments(item.songId, item.songName) }
+                            Modifier.clickable { onOpenSongComments(item) }
                         } else Modifier
                     )
             ) {
@@ -1069,7 +1135,7 @@ private fun StandaloneSongCommentsView(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "评论区 (${state.totalCount}) · 仅浏览不切歌",
+                    text = "评论区 (${state.totalCount})",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1118,9 +1184,17 @@ private fun StandaloneSongCommentsView(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(state.comments, key = { it.commentId }) { item ->
+                        val isLocatedParent = state.locatedParentCommentId > 0L && item.commentId == state.locatedParentCommentId
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = if (isLocatedParent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = if (isLocatedParent) {
+                                BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+                            } else null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
@@ -1221,10 +1295,19 @@ private fun StandaloneSongCommentsView(
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             expanded.forEach { reply ->
+                                                val isLocatedReply = state.locatedTargetCommentId > 0L &&
+                                                    reply.commentId == state.locatedTargetCommentId
                                                 Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(
+                                                            if (isLocatedReply) {
+                                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                            } else Color.Transparent
+                                                        )
                                                         .clickable { replyTarget = reply }
+                                                        .padding(horizontal = 6.dp, vertical = 4.dp)
                                                 ) {
                                                     Text(
                                                         text = reply.author.nickname,
