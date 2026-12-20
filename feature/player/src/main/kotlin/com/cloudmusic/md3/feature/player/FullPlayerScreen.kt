@@ -95,6 +95,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -1655,18 +1656,18 @@ private fun SongListenersRadarOverlay(
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val users = info?.users.orEmpty()
-    // 预设两组同心圆轨道上的极坐标（半径比例, 角度），避免头像互相重叠
-    val orbitSlots = remember {
+    // 按画布宽高比例设计的 9 组错位槽位（内圈 4 人 + 外圈 5 人），充分利用竖屏上下空间
+    val normalizedSlots = remember {
         listOf(
-            0.29f to -115.0,
-            0.31f to -28.0,
-            0.30f to 145.0,
-            0.32f to 78.0,
-            0.44f to -65.0,
-            0.45f to -158.0,
-            0.44f to 22.0,
-            0.46f to 118.0,
-            0.46f to -12.0
+            -0.24f to -0.44f,
+            0.84f to -0.40f,
+            -0.88f to 0.16f,
+            0.24f to 0.45f,
+            0.52f to -0.86f,
+            -0.90f to -0.82f,
+            0.90f to 0.14f,
+            -0.64f to 0.86f,
+            0.78f to 0.86f
         )
     }
 
@@ -1727,21 +1728,19 @@ private fun SongListenersRadarOverlay(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                    .clipToBounds()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val minSide = minOf(maxWidth, maxHeight)
-                val centerX = maxWidth / 2
-                val centerY = maxHeight / 2
 
-                // 同心圆环背景
+                // 同心圆环背景：自然延伸铺满画布
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width / 2f
                     val cy = size.height / 2f
                     val baseR = minOf(size.width, size.height)
-                    listOf(0.18f, 0.31f, 0.45f).forEachIndexed { idx, factor ->
+                    listOf(0.22f, 0.40f, 0.58f, 0.78f).forEachIndexed { idx, factor ->
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.09f - idx * 0.02f),
+                            color = Color.White.copy(alpha = (0.09f - idx * 0.018f).coerceAtLeast(0.025f)),
                             radius = baseR * factor,
                             center = androidx.compose.ui.geometry.Offset(cx, cy),
                             style = Stroke(width = 1.2.dp.toPx())
@@ -1755,7 +1754,7 @@ private fun SongListenersRadarOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(76.dp)
+                            .size(74.dp)
                             .clip(CircleShape)
                             .background(primaryColor.copy(alpha = 0.25f))
                             .padding(3.dp)
@@ -1789,7 +1788,7 @@ private fun SongListenersRadarOverlay(
                     )
                 }
 
-                // 环绕真实听众头像节点
+                // 环绕真实听众头像节点（结合宽屏/竖屏自适应与 AABB 防碰撞排斥，杜绝重叠）
                 if (isLoading && users.isEmpty()) {
                     androidx.compose.material3.CircularProgressIndicator(
                         color = primaryColor,
@@ -1800,29 +1799,99 @@ private fun SongListenersRadarOverlay(
                             .size(28.dp)
                     )
                 } else {
-                    val radarUsers = users.take(orbitSlots.size)
+                    val radarUsers = users.take(normalizedSlots.size)
+                    val nodeW = 92f
+                    val nodeH = 92f
+                    val padX = 4f
+                    val padY = 6f
+                    val w = maxWidth.value
+                    val h = maxHeight.value
+
+                    val resolvedPositions = remember(w, h, radarUsers.size) {
+                        val halfW = (w - nodeW) / 2f - padX
+                        val halfH = (h - nodeH) / 2f - padY
+                        val cx = w / 2f
+                        val cy = h / 2f
+                        val minX = padX
+                        val maxX = (w - nodeW - padX).coerceAtLeast(minX)
+                        val minY = padY
+                        val maxY = (h - nodeH - padY).coerceAtLeast(minY)
+
+                        val xs = FloatArray(radarUsers.size)
+                        val ys = FloatArray(radarUsers.size)
+                        for (i in radarUsers.indices) {
+                            val (nx, ny) = normalizedSlots[i]
+                            xs[i] = (cx + nx * halfW - nodeW / 2f).coerceIn(minX, maxX)
+                            ys[i] = (cy + ny * halfH - nodeH / 2f).coerceIn(minY, maxY)
+                        }
+
+                        // 中心头像安全区（含底部“你正在听”文案与留白）
+                        val centerBoxW = 104f
+                        val centerBoxH = 112f
+                        val reqW = nodeW + 6f
+                        val reqH = nodeH + 6f
+
+                        // 迭代分离碰撞：确保任何头像/文字既不撞中心，也不两两重叠
+                        repeat(18) {
+                            for (i in radarUsers.indices) {
+                                val icx = xs[i] + nodeW / 2f
+                                val icy = ys[i] + nodeH / 2f
+                                val dxC = icx - cx
+                                val dyC = icy - cy
+                                val minDxC = (nodeW + centerBoxW) / 2f
+                                val minDyC = (nodeH + centerBoxH) / 2f
+                                val ovXC = minDxC - kotlin.math.abs(dxC)
+                                val ovYC = minDyC - kotlin.math.abs(dyC)
+                                if (ovXC > 0f && ovYC > 0f) {
+                                    if (ovXC < ovYC) {
+                                        xs[i] += if (dxC >= 0f) ovXC else -ovXC
+                                    } else {
+                                        ys[i] += if (dyC >= 0f) ovYC else -ovYC
+                                    }
+                                }
+                            }
+                            for (i in radarUsers.indices) {
+                                for (j in i + 1 until radarUsers.size) {
+                                    val dx = (xs[j] - xs[i])
+                                    val dy = (ys[j] - ys[i])
+                                    val ovX = reqW - kotlin.math.abs(dx)
+                                    val ovY = reqH - kotlin.math.abs(dy)
+                                    if (ovX > 0f && ovY > 0f) {
+                                        if (ovX < ovY) {
+                                            val shift = ovX / 2f + 0.5f
+                                            val dir = if (dx >= 0f) 1f else -1f
+                                            xs[i] -= dir * shift
+                                            xs[j] += dir * shift
+                                        } else {
+                                            val shift = ovY / 2f + 0.5f
+                                            val dir = if (dy >= 0f) 1f else -1f
+                                            ys[i] -= dir * shift
+                                            ys[j] += dir * shift
+                                        }
+                                    }
+                                }
+                            }
+                            for (i in radarUsers.indices) {
+                                xs[i] = xs[i].coerceIn(minX, maxX)
+                                ys[i] = ys[i].coerceIn(minY, maxY)
+                            }
+                        }
+                        List(radarUsers.size) { i -> xs[i].dp to ys[i].dp }
+                    }
+
                     radarUsers.forEachIndexed { idx, user ->
-                        val (radiusFactor, angleDeg) = orbitSlots[idx]
-                        val rad = Math.toRadians(angleDeg)
-                        val r = minSide * radiusFactor
-                        val dx = r * kotlin.math.cos(rad).toFloat()
-                        val dy = r * kotlin.math.sin(rad).toFloat()
-                        val avatarSize = if (idx < 4) 54.dp else 46.dp
-                        val nodeWidth = 104.dp
-                        val nodeHeight = 84.dp
+                        val (posX, posY) = resolvedPositions[idx]
+                        val avatarSize = if (idx < 4) 52.dp else 46.dp
 
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .offset(
-                                    x = (centerX + dx - nodeWidth / 2).coerceIn(4.dp, maxWidth - nodeWidth - 4.dp),
-                                    y = (centerY + dy - nodeHeight / 2).coerceIn(4.dp, maxHeight - nodeHeight - 4.dp)
-                                )
-                                .width(nodeWidth)
+                                .offset(x = posX, y = posY)
+                                .width(nodeW.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable { onOpenUser(user.userId) }
-                                .padding(vertical = 2.dp)
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
                         ) {
                             AsyncImage(
                                 model = user.avatarUrl,
