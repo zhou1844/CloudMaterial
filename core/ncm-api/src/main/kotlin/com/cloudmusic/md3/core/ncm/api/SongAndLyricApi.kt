@@ -33,8 +33,13 @@ class SongAndLyricApi(private val client: NcmHttpClient) {
             ?: throw NcmException.DecodeError("invalid playlist summary")
         val tags = plObj.arr("tags")?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
 
+        val privMap = JsonParsers.parsePrivilegesMap(root)
         val directTracks = plObj.arr("tracks")
-            ?.mapNotNull { (it as? JsonObject)?.let { o -> JsonParsers.parseTrack(o) } }
+            ?.mapNotNull { elem ->
+                val o = elem as? JsonObject ?: return@mapNotNull null
+                val tid = o.long("id")
+                JsonParsers.parseTrack(o, privilegeOverride = tid?.let { privMap[it] })
+            }
             .orEmpty()
 
         val allIds = plObj.arr("trackIds")
@@ -49,7 +54,7 @@ class SongAndLyricApi(private val client: NcmHttpClient) {
         return PlaylistDetail(summary = summary, tracks = tracks, tags = tags)
     }
 
-    /** 按 400 首分批补全歌曲详情 */
+    /** 按 400 首分批补全歌曲详情（含版权权限） */
     suspend fun fetchTrackDetailsBatched(trackIds: List<Long>): List<Track> {
         if (trackIds.isEmpty()) return emptyList()
         val result = ArrayList<Track>(trackIds.size)
@@ -59,10 +64,31 @@ class SongAndLyricApi(private val client: NcmHttpClient) {
                 apiPath = "/api/v3/song/detail",
                 params = mapOf("c" to JsonPrimitive(cParam))
             )
+            val privMap = JsonParsers.parsePrivilegesMap(root)
             val songs = root.arr("songs") ?: continue
-            songs.mapNotNullTo(result) { (it as? JsonObject)?.let { o -> JsonParsers.parseTrack(o) } }
+            songs.mapNotNullTo(result) { elem ->
+                val o = elem as? JsonObject ?: return@mapNotNullTo null
+                val tid = o.long("id")
+                JsonParsers.parseTrack(o, privilegeOverride = tid?.let { privMap[it] })
+            }
         }
         return result
+    }
+
+    /** 检查单曲版权是否可用 */
+    suspend fun checkMusicAvailable(trackId: Long, bitrate: Int = 999000): Boolean {
+        return runCatching {
+            val root = client.postEapi(
+                apiPath = "/api/song/enhance/player/url",
+                params = mapOf(
+                    "ids" to JsonPrimitive("[$trackId]"),
+                    "br" to JsonPrimitive(bitrate)
+                ),
+                checkBusinessCode = false
+            )
+            val item = root.arr("data")?.firstOrNull() as? JsonObject ?: return@runCatching false
+            (item.int("code") ?: 0) == 200 && !item.str("url").isNullOrBlank()
+        }.getOrDefault(false)
     }
 
     /** 拉取指定音质播放链接（无音源时自动逐级降级） */

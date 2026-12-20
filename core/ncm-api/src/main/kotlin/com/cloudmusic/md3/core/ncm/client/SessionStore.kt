@@ -12,8 +12,14 @@ import kotlin.concurrent.write
 interface SessionStore {
     fun getCookies(): Map<String, String>
     fun putCookies(updates: Map<String, String>)
+    fun replaceCookies(newCookies: Map<String, String>) {
+        clearCookies()
+        if (newCookies.isNotEmpty()) putCookies(newCookies)
+    }
     fun clearCookies()
     fun getOrCreateDeviceId(): String
+    fun getSavedAccountsJson(): String? = null
+    fun putSavedAccountsJson(raw: String) {}
     val isLoggedIn: Boolean get() = !getCookies()["MUSIC_U"].isNullOrBlank()
 }
 

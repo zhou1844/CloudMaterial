@@ -310,8 +310,13 @@ class PlayerController @Inject constructor(
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         val target = tracks[safeIndex]
+        if (!target.isAvailable) {
+            return
+        }
         if (onExternalPlayIntercept?.invoke(target) == true) return
-        playTracksDirect(tracks, safeIndex, startPositionMs = 0L, autoPlay = true)
+        val playable = tracks.filter { it.isAvailable }
+        val newIdx = playable.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+        playTracksDirect(playable, newIdx, startPositionMs = 0L, autoPlay = true)
         onExternalPlayStarted?.invoke()
     }
 

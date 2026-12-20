@@ -2,7 +2,12 @@ package com.cloudmusic.md3.core.ncm.api
 
 import com.cloudmusic.md3.core.logger.CloudLogger
 import com.cloudmusic.md3.core.model.CloudDiskSummary
+import com.cloudmusic.md3.core.model.MessageUnreadCount
 import com.cloudmusic.md3.core.model.PlaylistSummary
+import com.cloudmusic.md3.core.model.PrivateChatMessage
+import com.cloudmusic.md3.core.model.PrivateConversation
+import com.cloudmusic.md3.core.model.ReceivedCommentMessage
+import com.cloudmusic.md3.core.model.ReceivedNoticeMessage
 import com.cloudmusic.md3.core.model.UserProfile
 import com.cloudmusic.md3.core.model.VipInfo
 import com.cloudmusic.md3.core.ncm.NcmException
@@ -11,8 +16,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -372,17 +379,18 @@ class AccountApi(private val client: NcmHttpClient) {
         log.i("Deleted playlist pid=$playlistId")
     }
 
-    /** 取消收藏他人歌单 */
-    suspend fun unsubscribePlaylist(playlistId: Long) {
+    /** 收藏或取消收藏他人歌单 */
+    suspend fun subscribePlaylist(playlistId: Long, subscribe: Boolean) {
+        val path = if (subscribe) "/api/playlist/subscribe" else "/api/playlist/unsubscribe"
         client.postEapi(
-            apiPath = "/api/playlist/subscribe",
-            params = mapOf(
-                "id" to JsonPrimitive(playlistId),
-                "t" to JsonPrimitive(2)
-            )
+            apiPath = path,
+            params = mapOf("id" to JsonPrimitive(playlistId))
         )
-        log.i("Unsubscribed playlist pid=$playlistId")
+        log.i("Playlist subscribe updated: pid=$playlistId subscribe=$subscribe")
     }
+
+    /** 取消收藏他人歌单 */
+    suspend fun unsubscribePlaylist(playlistId: Long) = subscribePlaylist(playlistId, subscribe = false)
 
     /** 拉取账户喜欢歌曲 ID 集合 */
     suspend fun fetchLikedTrackIds(userId: Long): Set<Long> {
@@ -732,5 +740,222 @@ class AccountApi(private val client: NcmHttpClient) {
                 fastPassed = !needUpload
             )
         }
+    }
+
+    // ==================== 私信与站内消息 ====================
+
+    private val msgJson = Json { ignoreUnknownKeys = true }
+
+    /** 拉取站内未读消息数（私信 / 评论 / 通知） */
+    suspend fun fetchUnreadMessageCount(): MessageUnreadCount {
+        val root = runCatching {
+            client.postEapi("/api/pl/count", checkBusinessCode = false)
+        }.getOrNull() ?: return MessageUnreadCount()
+        return MessageUnreadCount(
+            privateMsgCount = root.int("msg") ?: 0,
+            commentCount = root.int("comment") ?: 0,
+            noticeCount = root.int("notice") ?: 0
+        )
+    }
+
+    /** 拉取私信会话列表 */
+    suspend fun fetchPrivateConversations(
+        limit: Int = 30,
+        offset: Int = 0
+    ): List<PrivateConversation> {
+        val root = client.postEapi(
+            apiPath = "/api/msg/private/users",
+            params = mapOf(
+                "offset" to JsonPrimitive(offset),
+                "limit" to JsonPrimitive(limit),
+                "total" to JsonPrimitive("true")
+            )
+        )
+        val arr = root.arr("msgs") ?: return emptyList()
+        return arr.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val fromUser = obj.obj("fromUser") ?: return@mapNotNull null
+            val uid = fromUser.long("userId") ?: return@mapNotNull null
+            val vipRights = fromUser.obj("vipRights")
+            val vipLevel = vipRights?.int("redVipLevel") ?: fromUser.int("redVipLevel") ?: 0
+            val isVip = (fromUser.int("vipType") ?: 0) > 0 || vipLevel > 0
+            val lastMsgRaw = obj.str("lastMsg").orEmpty()
+            val preview = extractPrivateMsgText(lastMsgRaw)
+            PrivateConversation(
+                userId = uid,
+                nickname = fromUser.str("nickname") ?: "云村用户",
+                avatarUrl = normalizeHttps(fromUser.str("avatarUrl")).orEmpty(),
+                lastMsgText = preview,
+                lastMsgTimeMs = obj.long("lastMsgTime") ?: 0L,
+                newMsgCount = obj.int("newMsgCount") ?: 0,
+                isVip = isVip,
+                vipLevel = vipLevel
+            )
+        }
+    }
+
+    /** 拉取与指定用户的私信聊天记录（按时间升序返回） */
+    suspend fun fetchPrivateChatHistory(
+        peerUserId: Long,
+        myUserId: Long,
+        limit: Int = 30,
+        before: Long = 0L
+    ): List<PrivateChatMessage> {
+        val root = client.postEapi(
+            apiPath = "/api/msg/private/history",
+            params = mapOf(
+                "userId" to JsonPrimitive(peerUserId),
+                "limit" to JsonPrimitive(limit),
+                "time" to JsonPrimitive(before),
+                "total" to JsonPrimitive("true")
+            )
+        )
+        val arr = root.arr("msgs") ?: return emptyList()
+        return arr.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val fromUser = obj.obj("fromUser")
+            val fromUid = fromUser?.long("userId") ?: 0L
+            val msgText = extractPrivateMsgText(obj.str("msg").orEmpty())
+            PrivateChatMessage(
+                id = obj.long("id") ?: obj.long("time") ?: 0L,
+                fromUserId = fromUid,
+                fromNickname = fromUser?.str("nickname") ?: "云村用户",
+                fromAvatarUrl = normalizeHttps(fromUser?.str("avatarUrl")).orEmpty(),
+                text = msgText,
+                timeMs = obj.long("time") ?: 0L,
+                isFromMe = myUserId > 0L && fromUid == myUserId
+            )
+        }.sortedBy { it.timeMs }
+    }
+
+    /** 发送文字私信 */
+    suspend fun sendPrivateTextMessage(toUserId: Long, text: String) {
+        client.postEapi(
+            apiPath = "/api/msg/private/send",
+            params = mapOf(
+                "type" to JsonPrimitive("text"),
+                "msg" to JsonPrimitive(text),
+                "userIds" to JsonPrimitive("[$toUserId]")
+            )
+        )
+    }
+
+    /** 拉取收到的评论与回复消息 */
+    suspend fun fetchReceivedComments(
+        myUserId: Long,
+        limit: Int = 30,
+        beforeTime: Long = -1L
+    ): List<ReceivedCommentMessage> {
+        val root = client.postEapi(
+            apiPath = "/api/v1/user/comments/$myUserId",
+            params = mapOf(
+                "beforeTime" to JsonPrimitive(beforeTime.toString()),
+                "limit" to JsonPrimitive(limit),
+                "total" to JsonPrimitive("true"),
+                "uid" to JsonPrimitive(myUserId)
+            )
+        )
+        val arr = root.arr("comments") ?: return emptyList()
+        return arr.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val user = obj.obj("user")
+            val uid = user?.long("userId") ?: 0L
+            val vipRights = user?.obj("vipRights")
+            val vipLevel = vipRights?.int("redVipLevel") ?: user?.int("redVipLevel") ?: 0
+            val isVip = (user?.int("vipType") ?: 0) > 0 || vipLevel > 0
+            val resourceName = obj.str("resourceName").orEmpty().ifBlank {
+                parseResourceNameFromJson(obj.str("resourceJson"))
+            }
+            ReceivedCommentMessage(
+                id = obj.long("commetId") ?: obj.long("commentId") ?: obj.long("time") ?: 0L,
+                userId = uid,
+                nickname = user?.str("nickname") ?: "云村乐迷",
+                avatarUrl = normalizeHttps(user?.str("avatarUrl")).orEmpty(),
+                content = obj.str("content").orEmpty(),
+                beRepliedContent = obj.str("beRepliedContent").orEmpty(),
+                resourceName = resourceName,
+                timeMs = obj.long("time") ?: 0L,
+                isVip = isVip,
+                vipLevel = vipLevel
+            )
+        }
+    }
+
+    /** 拉取收到的点赞与站内通知消息 */
+    suspend fun fetchReceivedNotices(
+        limit: Int = 30,
+        lastTime: Long = -1L
+    ): List<ReceivedNoticeMessage> {
+        val root = client.postEapi(
+            apiPath = "/api/msg/notices",
+            params = mapOf(
+                "limit" to JsonPrimitive(limit),
+                "time" to JsonPrimitive(lastTime)
+            )
+        )
+        val arr = root.arr("notices") ?: return emptyList()
+        return arr.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val rawNotice = obj.str("notice").orEmpty()
+            val noticeObj = runCatching { msgJson.parseToJsonElement(rawNotice).jsonObject }.getOrNull()
+            val user = noticeObj?.obj("user")
+            val uid = user?.long("userId") ?: 0L
+            val nickname = user?.str("nickname") ?: "系统通知"
+            val avatarUrl = normalizeHttps(user?.str("avatarUrl")).orEmpty()
+            val type = noticeObj?.int("type") ?: 0
+            val commentObj = noticeObj?.obj("comment")
+            val playlistObj = noticeObj?.obj("playlist")
+            val generalObj = noticeObj?.obj("generalNotice")
+
+            val (actionText, detailText, isLike) = when (type) {
+                1 -> Triple("赞了你的动态", noticeObj?.obj("track")?.str("info") ?: "", true)
+                2 -> Triple("收藏了你的歌单", playlistObj?.str("name").orEmpty(), false)
+                6 -> Triple("赞了你的评论", commentObj?.str("content").orEmpty(), true)
+                10 -> Triple(
+                    generalObj?.str("actionDesc")?.ifBlank { "站内通知" } ?: "站内通知",
+                    generalObj?.str("content").orEmpty(),
+                    generalObj?.str("actionDesc")?.contains("赞") == true
+                )
+                else -> Triple(
+                    generalObj?.str("actionDesc")?.ifBlank { "收到新通知" } ?: "收到新通知",
+                    commentObj?.str("content") ?: playlistObj?.str("name") ?: generalObj?.str("content").orEmpty(),
+                    false
+                )
+            }
+            ReceivedNoticeMessage(
+                id = obj.long("id") ?: obj.long("time") ?: 0L,
+                userId = uid,
+                nickname = nickname,
+                avatarUrl = avatarUrl,
+                actionText = actionText,
+                detailText = detailText,
+                timeMs = obj.long("time") ?: 0L,
+                isLikeNotice = isLike
+            )
+        }
+    }
+
+    private fun extractPrivateMsgText(raw: String): String {
+        if (raw.isBlank()) return ""
+        val parsed = runCatching { msgJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return raw
+        val msg = parsed.str("msg").orEmpty()
+        val title = parsed.str("title").orEmpty()
+        val songName = parsed.obj("song")?.str("name")
+        val playlistName = parsed.obj("playlist")?.str("name")
+        val albumName = parsed.obj("album")?.str("name")
+        return when {
+            msg.isNotBlank() -> msg
+            !songName.isNullOrBlank() -> "[分享单曲] $songName"
+            !playlistName.isNullOrBlank() -> "[分享歌单] $playlistName"
+            !albumName.isNullOrBlank() -> "[分享专辑] $albumName"
+            title.isNotBlank() -> title
+            else -> "[消息]"
+        }
+    }
+
+    private fun parseResourceNameFromJson(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val obj = runCatching { msgJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return ""
+        return obj.str("name").orEmpty()
     }
 }

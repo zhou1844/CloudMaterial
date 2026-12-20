@@ -76,10 +76,31 @@ class AndroidEncryptedSessionStore @Inject constructor(
         prefs.edit().putString(KEY_COOKIES, json.encodeToString(cookieCache.toMap())).apply()
     }
 
+    override fun replaceCookies(newCookies: Map<String, String>) = lock.write {
+        cookieCache.clear()
+        newCookies.forEach { (k, v) ->
+            if (v.isNotBlank()) cookieCache[k] = v
+        }
+        if (cookieCache.isEmpty()) {
+            prefs.edit().remove(KEY_COOKIES).apply()
+        } else {
+            prefs.edit().putString(KEY_COOKIES, json.encodeToString(cookieCache.toMap())).apply()
+        }
+        log.i("Replaced active session cookies (loggedIn=${!cookieCache["MUSIC_U"].isNullOrBlank()})")
+    }
+
     override fun clearCookies() = lock.write {
         cookieCache.clear()
         prefs.edit().remove(KEY_COOKIES).apply()
         log.i("Cleared persisted session cookies")
+    }
+
+    override fun getSavedAccountsJson(): String? = lock.read {
+        prefs.getString(KEY_SAVED_ACCOUNTS, null)
+    }
+
+    override fun putSavedAccountsJson(raw: String) = lock.write {
+        prefs.edit().putString(KEY_SAVED_ACCOUNTS, raw).apply()
     }
 
     override fun getOrCreateDeviceId(): String = lock.write {
@@ -94,5 +115,6 @@ class AndroidEncryptedSessionStore @Inject constructor(
         private const val PREFS_NAME = "cloudmusic_secure_session"
         private const val KEY_COOKIES = "cookies_json"
         private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_SAVED_ACCOUNTS = "saved_accounts_json"
     }
 }

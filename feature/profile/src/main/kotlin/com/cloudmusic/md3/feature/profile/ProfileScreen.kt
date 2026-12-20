@@ -32,7 +32,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.MailOutline
+import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Today
@@ -88,6 +89,8 @@ fun ProfileScreen(
     onOpenCloudDisk: () -> Unit,
     onOpenDownloads: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenAccountManager: () -> Unit = {},
+    onOpenMessages: () -> Unit = {},
     onOpenDevTools: () -> Unit,
     onOpenUserProfile: (Long) -> Unit = {},
     onOpenPlayer: () -> Unit = {},
@@ -100,6 +103,7 @@ fun ProfileScreen(
     val loginState by viewModel.loginState.collectAsStateWithLifecycle()
     val followListState by viewModel.followListState.collectAsStateWithLifecycle()
     val isJoiningTogether by viewModel.isJoiningTogether.collectAsStateWithLifecycle()
+    val unreadMessageCount by viewModel.unreadMessageCount.collectAsStateWithLifecycle()
     val localHistory by viewModel.localPlayHistory.collectAsStateWithLifecycle()
     val playerState by viewModel.playerController.playerState.collectAsStateWithLifecycle()
 
@@ -111,7 +115,6 @@ fun ProfileScreen(
     var showHistorySheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showJoinTogetherSheet by remember { mutableStateOf(false) }
-    var pendingDeletePlaylist by remember { mutableStateOf<com.cloudmusic.md3.core.model.PlaylistSummary?>(null) }
     var pendingCropAvatarUri by remember { mutableStateOf<Uri?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(
@@ -146,16 +149,30 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Row {
+                        if (profile != null) {
+                            IconButton(onClick = onOpenMessages) {
+                                Box {
+                                    Icon(Icons.Rounded.MailOutline, contentDescription = "消息中心")
+                                    if (unreadMessageCount.total > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFFF4D6D))
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         IconButton(onClick = { showJoinTogetherSheet = true }) {
                             Icon(Icons.Rounded.Headphones, contentDescription = "输入链接加入一起听")
                         }
                         IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Rounded.Settings, contentDescription = "设置")
                         }
-                        if (profile != null) {
-                            IconButton(onClick = { viewModel.logout() }) {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "退出登录")
-                            }
+                        IconButton(onClick = onOpenAccountManager) {
+                            Icon(Icons.Rounded.ManageAccounts, contentDescription = "账户管理")
                         }
                     }
                 }
@@ -263,8 +280,7 @@ fun ProfileScreen(
                     ProfilePlaylistRow(
                         playlist = pl,
                         isOwner = true,
-                        onOpen = { onOpenPlaylist(pl.id) },
-                        onDelete = { pendingDeletePlaylist = pl }
+                        onOpen = { onOpenPlaylist(pl.id) }
                     )
                 }
             }
@@ -281,8 +297,7 @@ fun ProfileScreen(
                     ProfilePlaylistRow(
                         playlist = pl,
                         isOwner = false,
-                        onOpen = { onOpenPlaylist(pl.id) },
-                        onDelete = { pendingDeletePlaylist = pl }
+                        onOpen = { onOpenPlaylist(pl.id) }
                     )
                 }
             }
@@ -337,35 +352,6 @@ fun ProfileScreen(
                 }
             }
         }
-    }
-
-    pendingDeletePlaylist?.let { target ->
-        val isOwn = !target.isSubscribed && target.creatorId == profile?.userId
-        AlertDialog(
-            onDismissRequest = { pendingDeletePlaylist = null },
-            title = { Text(if (isOwn) "删除歌单" else "取消收藏歌单") },
-            text = {
-                Text(
-                    if (isOwn) "确定要永久删除歌单「${target.name}」吗？此操作无法撤销。"
-                    else "确定要取消收藏歌单「${target.name}」吗？"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeletePlaylist = null
-                        viewModel.deletePlaylist(target)
-                    }
-                ) {
-                    Text(if (isOwn) "确认删除" else "确认取消", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeletePlaylist = null }) {
-                    Text("取消")
-                }
-            }
-        )
     }
 
     if (showCreatePlaylistDialog) {
@@ -762,7 +748,7 @@ private fun QuickFeatureTile(
 }
 
 @Composable
-private fun LoginSheetContent(
+internal fun LoginSheetContent(
     state: LoginUiState,
     onRefreshQr: () -> Unit,
     onSendSms: (String) -> Unit,
@@ -879,8 +865,7 @@ private fun LoginSheetContent(
 private fun ProfilePlaylistRow(
     playlist: com.cloudmusic.md3.core.model.PlaylistSummary,
     isOwner: Boolean,
-    onOpen: () -> Unit,
-    onDelete: () -> Unit
+    onOpen: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -924,16 +909,6 @@ private fun ProfilePlaylistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-        if (!playlist.isLikedPlaylist) {
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = if (isOwner) "删除歌单" else "取消收藏",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
         }
     }
 }

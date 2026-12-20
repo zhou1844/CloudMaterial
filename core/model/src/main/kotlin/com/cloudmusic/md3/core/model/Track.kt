@@ -57,7 +57,8 @@ data class Track(
     val privilegeMaxLevel: String? = null,
     val reason: String? = null,
     val isCloudTrack: Boolean = false,
-    val isLiked: Boolean = false
+    val isLiked: Boolean = false,
+    val isAvailable: Boolean = true
 ) {
     val artistText: String
         get() = if (artists.isEmpty()) "未知歌手" else artists.joinToString(" / ") { it.name }

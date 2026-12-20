@@ -37,9 +37,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -232,6 +235,8 @@ fun TrackRowItem(
         clipboard.setText(AnnotatedString(track.name))
         DynamicIslandNotifier.post("已复制歌名", track.name, DynamicPillType.SUCCESS, durationMs = 1800L)
     }
+    val isUnavailable = !track.isAvailable
+    val grayFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -246,6 +251,15 @@ fun TrackRowItem(
             )
             .combinedClickable(
                 onClick = {
+                    if (!selectionMode && isUnavailable) {
+                        DynamicIslandNotifier.post(
+                            title = "该歌曲暂无版权",
+                            subtitle = track.name,
+                            type = DynamicPillType.ERROR,
+                            durationMs = 2000L
+                        )
+                        return@combinedClickable
+                    }
                     if (!selectionMode) {
                         TrackCoverOriginRegistry.lastClickedCoverRect = coverBoundsRef[0]
                     }
@@ -267,7 +281,11 @@ fun TrackRowItem(
             Text(
                 text = "${index + 1}",
                 style = MaterialTheme.typography.titleSmall,
-                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = when {
+                    isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    isActive -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 modifier = Modifier.width(28.dp)
             )
         }
@@ -279,8 +297,10 @@ fun TrackRowItem(
                 .build(),
             contentDescription = track.name,
             contentScale = ContentScale.Crop,
+            colorFilter = if (isUnavailable) grayFilter else null,
             modifier = Modifier
                 .size(48.dp)
+                .alpha(if (isUnavailable) 0.48f else 1f)
                 .onGloballyPositioned { coords -> coverBoundsRef[0] = coords.boundsInRoot() }
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -291,12 +311,32 @@ fun TrackRowItem(
                 Text(
                     text = track.name,
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        isUnavailable -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        isActive -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (track.isVipOnly) {
+                if (isUnavailable) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "无版权",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                } else if (track.isVipOnly) {
                     Spacer(Modifier.width(6.dp))
                     QualityBadgePill(text = "VIP")
                 }
@@ -308,7 +348,11 @@ fun TrackRowItem(
                     if (track.album.name.isNotBlank()) append(" · ${track.album.name}")
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isUnavailable) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

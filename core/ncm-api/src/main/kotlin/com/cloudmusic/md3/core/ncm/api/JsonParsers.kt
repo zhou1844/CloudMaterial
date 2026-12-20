@@ -43,7 +43,23 @@ internal fun normalizeHttps(url: String?): String? {
 }
 
 internal object JsonParsers {
-    fun parseTrack(obj: JsonObject, isCloud: Boolean = false): Track? {
+    /** 解析响应顶层 privileges 数组为 songId -> privilege 映射 */
+    fun parsePrivilegesMap(root: JsonObject): Map<Long, JsonObject> {
+        val arr = root.arr("privileges") ?: return emptyMap()
+        val map = HashMap<Long, JsonObject>(arr.size)
+        arr.forEach { elem ->
+            val p = elem as? JsonObject ?: return@forEach
+            val id = p.long("id") ?: return@forEach
+            map[id] = p
+        }
+        return map
+    }
+
+    fun parseTrack(
+        obj: JsonObject,
+        isCloud: Boolean = false,
+        privilegeOverride: JsonObject? = null
+    ): Track? {
         val id = obj.long("id") ?: return null
         val name = obj.str("name") ?: "未知歌曲"
 
@@ -65,10 +81,22 @@ internal object JsonParsers {
         )
 
         val durationMs = obj.long("dt") ?: obj.long("duration") ?: 0L
-        val privilege = obj.obj("privilege")
+        val privilege = privilegeOverride ?: obj.obj("privilege")
         val fee = privilege?.int("fee") ?: obj.int("fee") ?: 0
         val maxLevel = privilege?.str("maxBrLevel") ?: privilege?.str("playMaxBrLevel")
         val reason = obj.str("reason")?.takeIf { it.isNotBlank() }
+
+        // 判断版权可用性：云盘歌曲始终可用；st < 0、存在 noCopyrightRcmd 或无任何播放权限时置灰不可用
+        val isCloudOwned = isCloud || privilege?.bool("cs") == true
+        val st = privilege?.int("st") ?: obj.int("st") ?: 0
+        val hasNoCopyrightRcmd = obj.obj("noCopyrightRcmd") != null
+        val noPlayRights = privilege != null &&
+            (privilege.int("pl") ?: -1) == 0 &&
+            (privilege.int("dl") ?: -1) == 0 &&
+            (privilege.int("sp") ?: -1) == 0 &&
+            (privilege.int("cp") ?: -1) == 0 &&
+            fee == 0
+        val isAvailable = isCloudOwned || (st >= 0 && !hasNoCopyrightRcmd && !noPlayRights)
 
         return Track(
             id = id,
@@ -79,7 +107,8 @@ internal object JsonParsers {
             fee = fee,
             privilegeMaxLevel = maxLevel,
             reason = reason,
-            isCloudTrack = isCloud
+            isCloudTrack = isCloudOwned,
+            isAvailable = isAvailable
         )
     }
 

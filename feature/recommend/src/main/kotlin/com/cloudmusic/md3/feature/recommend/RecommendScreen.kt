@@ -43,6 +43,8 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
@@ -727,13 +729,35 @@ fun PlaylistDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(10.dp))
-                            Button(
-                                onClick = { viewModel.playAll() },
-                                shape = RoundedCornerShape(999.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("播放全部")
+                                Button(
+                                    onClick = { viewModel.playAll() },
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("播放全部")
+                                }
+                                if (!state.isOwnerPlaylist && !state.isCloudDisk && playlistId > 0L) {
+                                    val subscribed = detail.summary.isSubscribed
+                                    androidx.compose.material3.FilledTonalButton(
+                                        onClick = { viewModel.toggleSubscribePlaylist() },
+                                        enabled = !state.isSubscribing,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (subscribed) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = if (subscribed) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (subscribed) "已收藏" else "收藏")
+                                    }
+                                }
                             }
                         }
                     }

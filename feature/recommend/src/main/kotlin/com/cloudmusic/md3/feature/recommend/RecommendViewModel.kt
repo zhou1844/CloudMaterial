@@ -135,6 +135,7 @@ data class PlaylistDetailUiState(
     val detail: PlaylistDetail? = null,
     val isCloudDisk: Boolean = false,
     val isOwnerPlaylist: Boolean = false,
+    val isSubscribing: Boolean = false,
     val isUpdatingCover: Boolean = false,
     val cloudUsedBytes: Long = 0L,
     val cloudMaxBytes: Long = 0L,
@@ -213,13 +214,78 @@ class PlaylistDetailViewModel @Inject constructor(
             runCatching {
                 val uid = prefsRepo.preferences.first().lastLoggedInUserId
                 val detail = ncmClient.song.fetchPlaylistDetail(playlistId)
-                detail to (uid != null && detail.summary.creatorId == uid)
+                val isOwner = uid != null && detail.summary.creatorId == uid
+                val localSubscribed = if (uid != null && !isOwner) {
+                    accountDao.observePlaylists(uid).first().any { it.playlistId == playlistId }
+                } else false
+                val mergedDetail = if (localSubscribed && !detail.summary.isSubscribed) {
+                    detail.copy(summary = detail.summary.copy(isSubscribed = true))
+                } else detail
+                mergedDetail to isOwner
             }.onSuccess { (detail, isOwner) ->
                 _uiState.update { it.copy(isLoading = false, detail = detail, isOwnerPlaylist = isOwner) }
                 log.i("Loaded playlist id=$playlistId tracks=${detail.tracks.size} isOwner=$isOwner")
             }.onFailure { err ->
                 log.e("Failed loading playlist id=$playlistId", err)
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "歌单加载失败") }
+            }
+        }
+    }
+
+    /** 收藏或取消收藏他人歌单，并同步更新本地账户歌单列表 */
+    fun toggleSubscribePlaylist() {
+        val state = _uiState.value
+        val detail = state.detail ?: return
+        val pid = detail.summary.id
+        if (pid <= 0L || state.isOwnerPlaylist || state.isCloudDisk || state.isSubscribing) return
+        if (!ncmClient.isLoggedIn) {
+            DynamicIslandNotifier.post("请先登录账号", "登录后可收藏歌单", DynamicPillType.ERROR)
+            return
+        }
+        val targetSubscribe = !detail.summary.isSubscribed
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubscribing = true) }
+            runCatching {
+                ncmClient.account.subscribePlaylist(pid, targetSubscribe)
+                val uid = prefsRepo.preferences.first().lastLoggedInUserId
+                if (uid != null) {
+                    if (!targetSubscribe) {
+                        accountDao.deletePlaylistById(pid)
+                    } else {
+                        val pls = runCatching { ncmClient.account.fetchUserPlaylists(uid) }.getOrNull()
+                        if (pls != null) {
+                            accountDao.replacePlaylists(
+                                uid,
+                                pls.mapIndexed { idx, summary ->
+                                    com.cloudmusic.md3.core.database.entity.UserPlaylistEntity.fromDomain(uid, summary, idx)
+                                }
+                            )
+                        }
+                    }
+                }
+            }.onSuccess {
+                _uiState.update { cur ->
+                    cur.copy(
+                        isSubscribing = false,
+                        detail = cur.detail?.let { d ->
+                            d.copy(summary = d.summary.copy(isSubscribed = targetSubscribe))
+                        }
+                    )
+                }
+                DynamicIslandNotifier.post(
+                    title = if (targetSubscribe) "已收藏歌单" else "已取消收藏",
+                    subtitle = detail.summary.name,
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 2000L
+                )
+            }.onFailure { err ->
+                log.e("Toggle subscribe playlist failed", err)
+                _uiState.update { it.copy(isSubscribing = false) }
+                DynamicIslandNotifier.post(
+                    title = if (targetSubscribe) "收藏歌单失败" else "取消收藏失败",
+                    subtitle = err.message ?: "请稍后重试",
+                    type = DynamicPillType.ERROR
+                )
             }
         }
     }
@@ -727,7 +793,11 @@ class PlaylistDetailViewModel @Inject constructor(
     }
 
     fun playAll() {
-        val fullList = _uiState.value.detail?.tracks.orEmpty()
-        if (fullList.isNotEmpty()) playerController.playTracks(fullList, 0)
+        val playable = _uiState.value.detail?.tracks.orEmpty().filter { it.isAvailable }
+        if (playable.isNotEmpty()) {
+            playerController.playTracks(playable, 0)
+        } else {
+            DynamicIslandNotifier.post("当前歌单暂无可播放曲目", type = DynamicPillType.ERROR, durationMs = 2000L)
+        }
     }
 }

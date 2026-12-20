@@ -90,6 +90,9 @@ class ProfileViewModel @Inject constructor(
     private val _isJoiningTogether = MutableStateFlow(false)
     val isJoiningTogether: StateFlow<Boolean> = _isJoiningTogether.asStateFlow()
 
+    private val _unreadMessageCount = MutableStateFlow(com.cloudmusic.md3.core.model.MessageUnreadCount())
+    val unreadMessageCount: StateFlow<com.cloudmusic.md3.core.model.MessageUnreadCount> = _unreadMessageCount.asStateFlow()
+
     /** 通过分享链接（支持带中文口令）或房间号加入好友一起听房间 */
     fun joinListenTogetherByLink(rawInput: String, onJoined: () -> Unit = {}) {
         val text = rawInput.trim()
@@ -140,6 +143,13 @@ class ProfileViewModel @Inject constructor(
             _isRefreshing.value = true
             accountRepo.syncAccountFromServer()
                 .onFailure { log.w("Account refresh failed: ${it.message}") }
+            if (ncmClient.isLoggedIn) {
+                _unreadMessageCount.value = runCatching {
+                    ncmClient.account.fetchUnreadMessageCount()
+                }.getOrDefault(com.cloudmusic.md3.core.model.MessageUnreadCount())
+            } else {
+                _unreadMessageCount.value = com.cloudmusic.md3.core.model.MessageUnreadCount()
+            }
             _isRefreshing.value = false
         }
     }

@@ -57,3 +57,15 @@ data class CloudDiskSummary(
     val maxBytes: Long,
     val tracks: List<Track>
 )
+
+/** 已保存的多账号登录会话快照 */
+@Serializable
+data class SavedAccountSession(
+    val userId: Long,
+    val nickname: String,
+    val avatarUrl: String = "",
+    val vipType: Int = 0,
+    val redVipLevel: Int = 0,
+    val cookies: Map<String, String> = emptyMap(),
+    val lastActiveMs: Long = 0L
+)

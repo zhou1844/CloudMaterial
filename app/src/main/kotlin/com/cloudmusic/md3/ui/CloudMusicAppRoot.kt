@@ -63,9 +63,11 @@ import com.cloudmusic.md3.feature.devtools.DevToolsScreen
 import com.cloudmusic.md3.feature.discover.DiscoverScreen
 import com.cloudmusic.md3.feature.player.FullPlayerScreen
 import com.cloudmusic.md3.feature.player.PlayerViewModel
+import com.cloudmusic.md3.feature.profile.AccountManagerScreen
 import com.cloudmusic.md3.feature.profile.AlbumDetailScreen
 import com.cloudmusic.md3.feature.profile.ArtistDetailScreen
 import com.cloudmusic.md3.feature.profile.DownloadsScreen
+import com.cloudmusic.md3.feature.profile.MessagesScreen
 import com.cloudmusic.md3.feature.profile.ProfileScreen
 import com.cloudmusic.md3.feature.profile.SettingsScreen
 import com.cloudmusic.md3.feature.profile.UserDetailScreen
@@ -83,6 +85,8 @@ private const val ROUTE_ALBUM_DETAIL = "album/{albumId}"
 private const val ROUTE_USER_DETAIL = "user/{userId}"
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_ACCOUNT_MANAGER = "account_manager"
+private const val ROUTE_MESSAGES = "messages"
 private const val ROUTE_DEVTOOLS = "devtools"
 private const val ROUTE_RECOGNIZE = "recognize"
 private const val ROUTE_RECOGNIZE_HISTORY = "recognize_history"
@@ -348,6 +352,8 @@ fun CloudMusicAppRoot(
                         onOpenCloudDisk = { openPlaylist(-2L) },
                         onOpenDownloads = { navController.navigate(ROUTE_DOWNLOADS) },
                         onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                        onOpenAccountManager = { navController.navigate(ROUTE_ACCOUNT_MANAGER) },
+                        onOpenMessages = { navController.navigate(ROUTE_MESSAGES) },
                         onOpenDevTools = { navController.navigate(ROUTE_DEVTOOLS) },
                         onOpenUserProfile = ::openUser,
                         onOpenPlayer = { showFullPlayer = true }
@@ -442,6 +448,27 @@ fun CloudMusicAppRoot(
                     SettingsScreen(
                         onBack = { navController.popBackStack() },
                         onOpenDevTools = { navController.navigate(ROUTE_DEVTOOLS) }
+                    )
+                }
+
+                composable(
+                    route = ROUTE_ACCOUNT_MANAGER,
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) {
+                    AccountManagerScreen(
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = ROUTE_MESSAGES,
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) {
+                    MessagesScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenUserProfile = ::openUser
                     )
                 }
 
