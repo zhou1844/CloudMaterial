@@ -12,9 +12,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.util.lerp
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -154,6 +156,35 @@ fun CloudMusicAppRoot(
         }
     }
 
+    // 统一驱动全屏播放层过渡状态（底层景深退让 + 封面锚点展开 / 底部滑入）
+    val playerTransition = updateTransition(targetState = showFullPlayer, label = "fullPlayerOverlay")
+    val launchEasing = remember { CubicBezierEasing(0.05f, 0.70f, 0.10f, 1.0f) }
+    val collapseEasing = remember { CubicBezierEasing(0.22f, 0.0f, 0.15f, 1.0f) }
+    val expandProgress by playerTransition.animateFloat(
+        transitionSpec = {
+            if (targetState) tween(500, easing = launchEasing)
+            else tween(380, easing = collapseEasing)
+        },
+        label = "playerCoverExpand"
+    ) { shown -> if (shown) 1f else 0f }
+    val slideFraction by playerTransition.animateFloat(
+        transitionSpec = { motion.gracefulTween(420) },
+        label = "playerSlide"
+    ) { shown -> if (shown) 0f else 1f }
+    val playerScale by playerTransition.animateFloat(
+        transitionSpec = {
+            if (targetState) motion.gracefulTween(320) else motion.gracefulTween(260)
+        },
+        label = "playerScale"
+    ) { shown -> if (shown) 1f else 0.96f }
+    val playerAlpha by playerTransition.animateFloat(
+        transitionSpec = {
+            if (targetState) tween(motion.duration(240)) else tween(motion.duration(200))
+        },
+        label = "playerAlpha"
+    ) { shown -> if (shown) 1f else 0f }
+    val isPlayerOverlayActive = showFullPlayer || playerTransition.currentState
+
     // 纯正 MD3 根容器
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -161,7 +192,22 @@ fun CloudMusicAppRoot(
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            NavHost(
+            // 底层页面容器：在封面锚点展开播放页时轻微向后景深退让，营造柔和层次感
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (playerLaunchOriginRect != null && isPlayerOverlayActive) {
+                            val bgScale = lerp(1f, 0.94f, expandProgress.coerceIn(0f, 1f))
+                            scaleX = bgScale
+                            scaleY = bgScale
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                        }
+                    }
+            ) {
+                NavHost(
                 navController = navController,
                 startDestination = TopLevelDestination.RECOMMEND.route,
                 enterTransition = {
@@ -386,35 +432,22 @@ fun CloudMusicAppRoot(
                     )
                 }
             }
+            }
 
-            // 预热常驻全屏播放层：点击歌曲时从封面缩略图锚点平滑绽放展开，点击迷你歌栏时维持底部滑入
-            val playerTransition = updateTransition(targetState = showFullPlayer, label = "fullPlayerOverlay")
-            val launchEasing = remember { CubicBezierEasing(0.18f, 0.96f, 0.24f, 1.0f) }
-            val expandProgress by playerTransition.animateFloat(
-                transitionSpec = {
-                    if (targetState) tween(430, easing = launchEasing)
-                    else tween(320, easing = launchEasing)
-                },
-                label = "playerCoverExpand"
-            ) { shown -> if (shown) 1f else 0f }
-            val slideFraction by playerTransition.animateFloat(
-                transitionSpec = { motion.gracefulTween(420) },
-                label = "playerSlide"
-            ) { shown -> if (shown) 0f else 1f }
-            val playerScale by playerTransition.animateFloat(
-                transitionSpec = {
-                    if (targetState) motion.gracefulTween(320) else motion.gracefulTween(260)
-                },
-                label = "playerScale"
-            ) { shown -> if (shown) 1f else 0.96f }
-            val playerAlpha by playerTransition.animateFloat(
-                transitionSpec = {
-                    if (targetState) tween(motion.duration(240)) else tween(motion.duration(200))
-                },
-                label = "playerAlpha"
-            ) { shown -> if (shown) 1f else 0f }
-            val isPlayerOverlayActive = showFullPlayer || playerTransition.currentState
+            // 封面锚点展开时的柔和暗角遮罩，增强空间景深感
+            if (playerLaunchOriginRect != null && isPlayerOverlayActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = (expandProgress.coerceIn(0f, 1f) * 0.42f)
+                        }
+                        .background(Color.Black)
+                )
+            }
 
+            // 预热常驻全屏播放层：点击歌曲时从封面缩略图锚点弧线平滑绽放，点击迷你歌栏时维持底部滑入
+            val morphShape = remember { RoundedCornerShape(32.dp) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -422,24 +455,27 @@ fun CloudMusicAppRoot(
                         val origin = playerLaunchOriginRect
                         if (origin != null && size.width > 0f && size.height > 0f) {
                             val p = expandProgress.coerceIn(0f, 1f)
-                            val startScale = (origin.width / size.width).coerceIn(0.10f, 0.35f)
-                            val curScale = lerp(startScale, 1f, p)
+                            val horizontalP = (p * 1.16f).coerceIn(0f, 1f)
+                            val curScale = lerp(0.22f, 1f, p)
                             val originCenterX = (origin.left + origin.right) * 0.5f
                             val originCenterY = (origin.top + origin.bottom) * 0.5f
                             scaleX = curScale
                             scaleY = curScale
-                            translationX = lerp(originCenterX - size.width * 0.5f, 0f, p)
+                            translationX = lerp(originCenterX - size.width * 0.5f, 0f, horizontalP)
                             translationY = lerp(originCenterY - size.height * 0.5f, 0f, p)
-                            alpha = (p * 3.5f).coerceIn(0f, 1f)
-                            val cornerPx = lerp(44.dp.toPx(), 0f, p)
-                            shape = RoundedCornerShape(cornerPx)
-                            clip = p < 0.995f
+                            // 柔滑淡入曲线，避免初帧生硬突现
+                            val alphaT = (p / 0.28f).coerceIn(0f, 1f)
+                            alpha = alphaT * alphaT * (3f - 2f * alphaT)
+                            shadowElevation = lerp(28.dp.toPx(), 0f, p)
+                            shape = morphShape
+                            clip = p < 0.96f
                         } else {
                             translationX = 0f
                             translationY = size.height * slideFraction
                             scaleX = playerScale
                             scaleY = playerScale
                             alpha = playerAlpha
+                            shadowElevation = 0f
                             clip = false
                         }
                         compositingStrategy = if (playerTransition.isRunning) {
@@ -466,6 +502,7 @@ fun CloudMusicAppRoot(
                     resetToCoverTick = resetToCoverTick,
                     isVisible = showFullPlayer,
                     isActiveOverlay = isPlayerOverlayActive,
+                    freezeHighFreqTicks = playerTransition.isRunning,
                     viewModel = sharedPlayerViewModel
                 )
             }

@@ -138,6 +138,7 @@ fun FullPlayerScreen(
     resetToCoverTick: Int = 0,
     isVisible: Boolean = true,
     isActiveOverlay: Boolean = true,
+    freezeHighFreqTicks: Boolean = false,
     isRoamMode: Boolean = false,
     onFmDislike: (() -> Unit)? = null,
     onFmPrevious: (() -> Unit)? = null,
@@ -145,12 +146,13 @@ fun FullPlayerScreen(
     onFmNext: (() -> Unit)? = null,
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
-    // 隐藏态冻结 60ms 进度流收集，保持节点预热零开销；展开瞬间零冷构建直接 GPU 硬件动画
-    val playerState by remember(viewModel, isActiveOverlay) {
-        if (isActiveOverlay) viewModel.playerState else kotlinx.coroutines.flow.flowOf(viewModel.playerState.value)
+    // 隐藏态或展开/收起过渡期间冻结 60ms 进度流，避免离屏纹理反复重绘导致动画掉帧
+    val liveProgressActive = isActiveOverlay && !freezeHighFreqTicks
+    val playerState by remember(viewModel, liveProgressActive) {
+        if (liveProgressActive) viewModel.playerState else kotlinx.coroutines.flow.flowOf(viewModel.playerState.value)
     }.collectAsStateWithLifecycle(initialValue = viewModel.playerState.value)
-    val lyrics by remember(viewModel, isActiveOverlay) {
-        if (isActiveOverlay) viewModel.lyrics else kotlinx.coroutines.flow.flowOf(viewModel.lyrics.value)
+    val lyrics by remember(viewModel, liveProgressActive) {
+        if (liveProgressActive) viewModel.lyrics else kotlinx.coroutines.flow.flowOf(viewModel.lyrics.value)
     }.collectAsStateWithLifecycle(initialValue = viewModel.lyrics.value)
     val likedIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
     val effectConfig by viewModel.audioEffectConfig.collectAsStateWithLifecycle()
