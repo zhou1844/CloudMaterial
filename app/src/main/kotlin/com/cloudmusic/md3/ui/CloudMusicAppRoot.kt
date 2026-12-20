@@ -2,17 +2,16 @@ package com.cloudmusic.md3.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -443,21 +442,42 @@ fun CloudMusicAppRoot(
                 }
             }
 
-            Column(
+            // 悬浮底栏与迷你歌栏采用独立 Box + GPU translationY 弹簧位移，消除 Column 收缩卸载导致的 8dp 顿挫跳动
+            val miniPlayerOffsetY by animateDpAsState(
+                targetValue = if (showBottomBar) (-70).dp else 0.dp,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                label = "miniPlayerVerticalOffset"
+            )
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(bottom = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentAlignment = Alignment.BottomCenter
             ) {
                 AnimatedVisibility(
+                    visible = showBottomBar,
+                    enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 360f)) { it } +
+                        fadeIn(tween(200)),
+                    exit = slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 380f)) { it } +
+                        fadeOut(tween(170))
+                ) {
+                    FloatingGlassBottomBar(
+                        current = lastActiveTab,
+                        onSelect = ::switchTab
+                    )
+                }
+
+                AnimatedVisibility(
                     visible = showMiniPlayer,
-                    enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it / 2 } +
-                        fadeIn(tween(220)),
-                    exit = slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 420f)) { it / 2 } +
-                        fadeOut(tween(180))
+                    enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 360f)) { it / 2 } +
+                        fadeIn(tween(200)),
+                    exit = slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 380f)) { it / 2 } +
+                        fadeOut(tween(170)),
+                    modifier = Modifier.graphicsLayer {
+                        translationY = miniPlayerOffsetY.toPx()
+                    }
                 ) {
                     FloatingMiniPlayerBar(
                         playerController = playerController,
@@ -466,26 +486,6 @@ fun CloudMusicAppRoot(
                             playerLaunchOriginRect = null
                             showFullPlayer = true
                         }
-                    )
-                }
-                AnimatedVisibility(
-                    visible = showBottomBar,
-                    enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 360f)) { it } +
-                        expandVertically(
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
-                            expandFrom = Alignment.Top
-                        ) +
-                        fadeIn(tween(220)),
-                    exit = slideOutVertically(spring(dampingRatio = 0.92f, stiffness = 420f)) { it } +
-                        shrinkVertically(
-                            animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f),
-                            shrinkTowards = Alignment.Top
-                        ) +
-                        fadeOut(tween(180))
-                ) {
-                    FloatingGlassBottomBar(
-                        current = lastActiveTab,
-                        onSelect = ::switchTab
                     )
                 }
             }
