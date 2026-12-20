@@ -133,6 +133,8 @@ fun FullPlayerScreen(
     onOpenUserProfileFromComments: (Long) -> Unit = onOpenUserProfile,
     initialOpenComments: Boolean = false,
     onConsumeInitialOpenComments: () -> Unit = {},
+    isVisible: Boolean = true,
+    isActiveOverlay: Boolean = true,
     isRoamMode: Boolean = false,
     onFmDislike: (() -> Unit)? = null,
     onFmPrevious: (() -> Unit)? = null,
@@ -140,8 +142,13 @@ fun FullPlayerScreen(
     onFmNext: (() -> Unit)? = null,
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
-    val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
+    // 隐藏态冻结 60ms 进度流收集，保持节点预热零开销；展开瞬间零冷构建直接 GPU 硬件动画
+    val playerState by remember(viewModel, isActiveOverlay) {
+        if (isActiveOverlay) viewModel.playerState else kotlinx.coroutines.flow.flowOf(viewModel.playerState.value)
+    }.collectAsStateWithLifecycle(initialValue = viewModel.playerState.value)
+    val lyrics by remember(viewModel, isActiveOverlay) {
+        if (isActiveOverlay) viewModel.lyrics else kotlinx.coroutines.flow.flowOf(viewModel.lyrics.value)
+    }.collectAsStateWithLifecycle(initialValue = viewModel.lyrics.value)
     val likedIds by viewModel.likedTrackIds.collectAsStateWithLifecycle()
     val effectConfig by viewModel.audioEffectConfig.collectAsStateWithLifecycle()
     val customPresets by viewModel.customEqPresets.collectAsStateWithLifecycle()
@@ -175,8 +182,8 @@ fun FullPlayerScreen(
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showSecondaryMenuSheet by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = !isRoamMode && !showCommentsSheet, onBack = onDismiss)
-    BackHandler(enabled = showCommentsSheet) { showCommentsSheet = false }
+    BackHandler(enabled = isVisible && !isRoamMode && !showCommentsSheet, onBack = onDismiss)
+    BackHandler(enabled = isVisible && showCommentsSheet) { showCommentsSheet = false }
 
     LaunchedEffect(initialOpenComments) {
         if (initialOpenComments) {
@@ -202,11 +209,17 @@ fun FullPlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.deepBackdrop)
-            // 拦截空白区域点击，防止穿透到底层迷你歌栏导致误触切歌
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
+            // 仅在播放页可见时拦截空白区域点击，防止穿透到底层迷你歌栏
+            .then(
+                if (isVisible) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                } else {
+                    Modifier
+                }
             )
     ) {
         AmbientCoverBackground(
@@ -293,10 +306,12 @@ fun FullPlayerScreen(
                     )
                 }
 
-                // 后台多线程预加载相邻曲目封面（下 2 首 + 上 1 首），切歌瞬间 0ms 命中缓存
-                LaunchedEffect(playerState.currentIndex, playerState.queue) {
+                // 延迟避开入场动画后再预加载相邻曲目封面（下 2 首 + 上 1 首），避免首帧争抢解码资源
+                LaunchedEffect(isVisible, playerState.currentIndex, playerState.queue) {
+                    if (!isVisible) return@LaunchedEffect
                     val queue = playerState.queue
                     if (queue.size <= 1) return@LaunchedEffect
+                    kotlinx.coroutines.delay(480L)
                     val loader = coil3.SingletonImageLoader.get(context)
                     val cur = playerState.currentIndex
                     listOf(cur + 1, cur + 2, cur - 1)

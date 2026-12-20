@@ -1,13 +1,16 @@
 package com.cloudmusic.md3.ui
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +47,7 @@ import com.cloudmusic.md3.core.designsystem.motion.LocalMotionConfig
 import com.cloudmusic.md3.feature.devtools.DevToolsScreen
 import com.cloudmusic.md3.feature.discover.DiscoverScreen
 import com.cloudmusic.md3.feature.player.FullPlayerScreen
+import com.cloudmusic.md3.feature.player.PlayerViewModel
 import com.cloudmusic.md3.feature.profile.AlbumDetailScreen
 import com.cloudmusic.md3.feature.profile.ArtistDetailScreen
 import com.cloudmusic.md3.feature.profile.DownloadsScreen
@@ -87,6 +91,8 @@ fun CloudMusicAppRoot(
     val motion = LocalMotionConfig.current
 
     var showFullPlayer by remember { mutableStateOf(false) }
+    // 预热 PlayerViewModel，避免首次点击歌曲展开播放页时在动画首帧冷初始化 Hilt 与 Flow
+    val sharedPlayerViewModel: PlayerViewModel = hiltViewModel()
 
     // 非一起听状态下，点击列表歌曲按设置自动平滑展开全屏播放页（漫游页与已打开播放页时不重复触发）
     val latestAutoOpen by rememberUpdatedState(openPlayerOnTrackClick)
@@ -368,15 +374,40 @@ fun CloudMusicAppRoot(
                 }
             }
 
-            AnimatedVisibility(
-                visible = showFullPlayer,
-                enter = slideInVertically(motion.sheetSlideSpec) { it } +
-                    scaleIn(initialScale = 0.96f, animationSpec = motion.gracefulTween(320)) +
-                    fadeIn(tween(motion.duration(240))),
-                exit = slideOutVertically(motion.sheetSlideSpec) { it } +
-                    scaleOut(targetScale = 0.96f, animationSpec = motion.gracefulTween(260)) +
-                    fadeOut(tween(motion.duration(200))),
-                modifier = Modifier.fillMaxSize()
+            // 预热常驻全屏播放层：保持完全一致的滑入/缩放/淡入动效，但仅在 GPU graphicsLayer 渲染阶段变换，消除首帧冷构建与布局卡顿
+            val playerTransition = updateTransition(targetState = showFullPlayer, label = "fullPlayerOverlay")
+            val slideFraction by playerTransition.animateFloat(
+                transitionSpec = { motion.gracefulTween(420) },
+                label = "playerSlide"
+            ) { shown -> if (shown) 0f else 1f }
+            val playerScale by playerTransition.animateFloat(
+                transitionSpec = {
+                    if (targetState) motion.gracefulTween(320) else motion.gracefulTween(260)
+                },
+                label = "playerScale"
+            ) { shown -> if (shown) 1f else 0.96f }
+            val playerAlpha by playerTransition.animateFloat(
+                transitionSpec = {
+                    if (targetState) tween(motion.duration(240)) else tween(motion.duration(200))
+                },
+                label = "playerAlpha"
+            ) { shown -> if (shown) 1f else 0f }
+            val isPlayerOverlayActive = showFullPlayer || playerTransition.currentState
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = size.height * slideFraction
+                        scaleX = playerScale
+                        scaleY = playerScale
+                        alpha = playerAlpha
+                        compositingStrategy = if (playerTransition.isRunning) {
+                            CompositingStrategy.Offscreen
+                        } else {
+                            CompositingStrategy.Auto
+                        }
+                    }
             ) {
                 FullPlayerScreen(
                     onDismiss = { showFullPlayer = false },
@@ -391,7 +422,10 @@ fun CloudMusicAppRoot(
                         openUser(uid)
                     },
                     initialOpenComments = pendingReopenComments,
-                    onConsumeInitialOpenComments = { pendingReopenComments = false }
+                    onConsumeInitialOpenComments = { pendingReopenComments = false },
+                    isVisible = showFullPlayer,
+                    isActiveOverlay = isPlayerOverlayActive,
+                    viewModel = sharedPlayerViewModel
                 )
             }
 

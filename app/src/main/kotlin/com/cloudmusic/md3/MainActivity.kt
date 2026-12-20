@@ -109,6 +109,8 @@ class MainActivity : ComponentActivity() {
                     albumPalette = customPalette
                     return@LaunchedEffect
                 }
+                // 避开点击歌曲展开播放页的 420ms 过渡窗口，防止动画中途触发根主题全树重组掉帧
+                delay(460L)
                 albumPalette = withContext(Dispatchers.IO) {
                     runCatching {
                         val loader = SingletonImageLoader.get(this@MainActivity)
