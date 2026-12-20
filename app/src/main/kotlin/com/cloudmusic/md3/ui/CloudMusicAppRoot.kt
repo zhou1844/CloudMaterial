@@ -1,7 +1,8 @@
 package com.cloudmusic.md3.ui
 
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
@@ -156,30 +157,37 @@ fun CloudMusicAppRoot(
         }
     }
 
-    // 统一驱动全屏播放层过渡状态（底层景深退让 + 封面锚点展开 / 底部滑入）
+    // 统一驱动全屏播放层物理弹簧过渡（进出均采用临界阻尼弹簧，消除线性生硬回弹感）
     val playerTransition = updateTransition(targetState = showFullPlayer, label = "fullPlayerOverlay")
-    val launchEasing = remember { CubicBezierEasing(0.05f, 0.70f, 0.10f, 1.0f) }
-    val collapseEasing = remember { CubicBezierEasing(0.22f, 0.0f, 0.15f, 1.0f) }
     val expandProgress by playerTransition.animateFloat(
         transitionSpec = {
-            if (targetState) tween(500, easing = launchEasing)
-            else tween(380, easing = collapseEasing)
+            if (targetState) {
+                spring(dampingRatio = 0.88f, stiffness = 270f, visibilityThreshold = 0.0005f)
+            } else {
+                spring(dampingRatio = 0.92f, stiffness = 330f, visibilityThreshold = 0.0005f)
+            }
         },
         label = "playerCoverExpand"
     ) { shown -> if (shown) 1f else 0f }
     val slideFraction by playerTransition.animateFloat(
-        transitionSpec = { motion.gracefulTween(420) },
+        transitionSpec = {
+            if (targetState) {
+                spring(dampingRatio = 0.88f, stiffness = 280f, visibilityThreshold = 0.0005f)
+            } else {
+                spring(dampingRatio = 0.94f, stiffness = 360f, visibilityThreshold = 0.0005f)
+            }
+        },
         label = "playerSlide"
     ) { shown -> if (shown) 0f else 1f }
     val playerScale by playerTransition.animateFloat(
         transitionSpec = {
-            if (targetState) motion.gracefulTween(320) else motion.gracefulTween(260)
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 320f, visibilityThreshold = 0.0005f)
         },
         label = "playerScale"
     ) { shown -> if (shown) 1f else 0.96f }
     val playerAlpha by playerTransition.animateFloat(
         transitionSpec = {
-            if (targetState) tween(motion.duration(240)) else tween(motion.duration(200))
+            if (targetState) tween(motion.duration(220)) else tween(motion.duration(220))
         },
         label = "playerAlpha"
     ) { shown -> if (shown) 1f else 0f }
@@ -434,19 +442,20 @@ fun CloudMusicAppRoot(
             }
             }
 
-            // 封面锚点展开时的柔和暗角遮罩，增强空间景深感
+            // 封面锚点展开时的柔和暗角遮罩，退出时优先淡出照亮底层列表
             if (playerLaunchOriginRect != null && isPlayerOverlayActive) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = (expandProgress.coerceIn(0f, 1f) * 0.42f)
+                            val p = expandProgress.coerceIn(0f, 1f)
+                            alpha = p * p * 0.42f
                         }
                         .background(Color.Black)
                 )
             }
 
-            // 预热常驻全屏播放层：点击歌曲时从封面缩略图锚点弧线平滑绽放，点击迷你歌栏时维持底部滑入
+            // 预热常驻全屏播放层：封面锚点物理弹簧弧线进出 + 底部歌栏平滑弹簧滑入
             val morphShape = remember { RoundedCornerShape(32.dp) }
             Box(
                 modifier = Modifier
@@ -455,18 +464,25 @@ fun CloudMusicAppRoot(
                         val origin = playerLaunchOriginRect
                         if (origin != null && size.width > 0f && size.height > 0f) {
                             val p = expandProgress.coerceIn(0f, 1f)
-                            val horizontalP = (p * 1.16f).coerceIn(0f, 1f)
-                            val curScale = lerp(0.22f, 1f, p)
+                            val isExpanding = showFullPlayer
+                            // 展开时横向略领先，收起时纵向略领先，形成自然有机弧线而非直线往返
+                            val txP = if (isExpanding) (p * 1.15f).coerceIn(0f, 1f) else (p * p * 0.35f + p * 0.65f)
+                            val tyP = if (isExpanding) p else (p * 1.12f).coerceIn(0f, 1f)
+                            val curScale = lerp(0.24f, 1f, p)
                             val originCenterX = (origin.left + origin.right) * 0.5f
                             val originCenterY = (origin.top + origin.bottom) * 0.5f
                             scaleX = curScale
                             scaleY = curScale
-                            translationX = lerp(originCenterX - size.width * 0.5f, 0f, horizontalP)
-                            translationY = lerp(originCenterY - size.height * 0.5f, 0f, p)
-                            // 柔滑淡入曲线，避免初帧生硬突现
-                            val alphaT = (p / 0.28f).coerceIn(0f, 1f)
+                            translationX = lerp(originCenterX - size.width * 0.5f, 0f, txP)
+                            translationY = lerp(originCenterY - size.height * 0.5f, 0f, tyP)
+                            // 非对称透明度曲线：展开快速凝实，收起中后段柔滑融入缩略图避免末尾骤闪
+                            val alphaT = if (isExpanding) {
+                                (p / 0.25f).coerceIn(0f, 1f)
+                            } else {
+                                ((p - 0.08f) / 0.50f).coerceIn(0f, 1f)
+                            }
                             alpha = alphaT * alphaT * (3f - 2f * alphaT)
-                            shadowElevation = lerp(28.dp.toPx(), 0f, p)
+                            shadowElevation = lerp(26.dp.toPx(), 0f, p)
                             shape = morphShape
                             clip = p < 0.96f
                         } else {
