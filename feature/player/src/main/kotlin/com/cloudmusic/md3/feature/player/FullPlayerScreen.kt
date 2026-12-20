@@ -95,7 +95,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -128,8 +127,6 @@ import com.cloudmusic.md3.core.model.ChorusSegment
 import com.cloudmusic.md3.core.model.LyricDocument
 import com.cloudmusic.md3.core.model.LyricLine
 import com.cloudmusic.md3.core.model.PlayMode
-import com.cloudmusic.md3.core.model.PlaybackSource
-import com.cloudmusic.md3.core.model.SongListenersInfo
 import com.cloudmusic.md3.core.model.Track
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -176,9 +173,6 @@ fun FullPlayerScreen(
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
     val sleepTimerStopAfterTrack by viewModel.sleepTimerStopAfterTrack.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val currentUserAvatarUrl by viewModel.currentUserAvatarUrl.collectAsStateWithLifecycle()
-    val songListeners by viewModel.songListeners.collectAsStateWithLifecycle()
-    val isLoadingListeners by viewModel.isLoadingListeners.collectAsStateWithLifecycle()
 
     val palette = LocalAlbumPalette.current
     val haptic = LocalHapticFeedback.current
@@ -195,12 +189,10 @@ fun FullPlayerScreen(
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadQualitySheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
-    var showListenersRadar by remember { mutableStateOf(false) }
     var showSecondaryMenuSheet by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = isVisible && !isRoamMode && !showCommentsSheet && !showListenersRadar, onBack = onDismiss)
+    BackHandler(enabled = isVisible && !isRoamMode && !showCommentsSheet, onBack = onDismiss)
     BackHandler(enabled = isVisible && showCommentsSheet) { showCommentsSheet = false }
-    BackHandler(enabled = isVisible && showListenersRadar) { showListenersRadar = false }
 
     LaunchedEffect(initialOpenComments) {
         if (initialOpenComments) {
@@ -221,19 +213,6 @@ fun FullPlayerScreen(
 
     val track = playerState.currentTrack
     val isLiked = track != null && (likedIds.contains(track.id) || track.isLiked)
-    val showOnlineListenersFeature = track != null &&
-        track.id > 0L &&
-        playerState.playbackSource == PlaybackSource.ONLINE
-
-    // 仅在线曲库歌曲拉取当前在听人数与听众雷达（云盘与本地下载不启用）
-    LaunchedEffect(track?.id, playerState.playbackSource, isVisible) {
-        if (isVisible && track != null && showOnlineListenersFeature) {
-            viewModel.loadSongListeners(track.id, playerState.playbackSource)
-        } else if (!showOnlineListenersFeature) {
-            showListenersRadar = false
-            viewModel.loadSongListeners(0L, playerState.playbackSource)
-        }
-    }
 
     val animatedBackdrop by animateColorAsState(
         targetValue = palette.deepBackdrop,
@@ -438,39 +417,7 @@ fun FullPlayerScreen(
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
                                 )
-                                Spacer(Modifier.height(14.dp))
-                                // 歌曲正在听人数徽章（在线曲库歌曲展示，云盘与本地下载不显示；点击查看同听雷达）
-                                if (showOnlineListenersFeature && songListeners != null && songListeners!!.trackId == track.id) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .background(Color.White.copy(alpha = 0.12f))
-                                                .clickable { showListenersRadar = true }
-                                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF4ADE80))
-                                            )
-                                            Text(
-                                                text = "${songListeners!!.countDisplay}人",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = Color.White.copy(alpha = 0.90f)
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                } else {
-                                    Spacer(Modifier.height(8.dp))
-                                }
+                                Spacer(Modifier.height(22.dp))
                                 Text(
                                     text = track.name,
                                     style = MaterialTheme.typography.headlineSmall,
@@ -931,26 +878,6 @@ fun FullPlayerScreen(
                     onClick = { showCommentsSheet = false }
                 )
         )
-    }
-
-    // 同听雷达浮层（点击「● XX人」展开，同心圆雷达展示正在听的用户，点击头像直达对方主页）
-    AnimatedVisibility(
-        visible = showListenersRadar && showOnlineListenersFeature && track != null,
-        enter = fadeIn(tween(220)),
-        exit = fadeOut(tween(180)),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        if (track != null) {
-            SongListenersRadarOverlay(
-                track = track,
-                info = songListeners,
-                isLoading = isLoadingListeners,
-                myAvatarUrl = currentUserAvatarUrl,
-                deepBackdrop = animatedBackdrop,
-                onClose = { showListenersRadar = false },
-                onOpenUser = { uid -> onOpenUserProfileFromComments(uid) }
-            )
-        }
     }
 
     AnimatedVisibility(
@@ -1643,302 +1570,6 @@ private val CANTONESE_CHAR_REGEX = Regex("[嘅喺唔咗啲佢嘢咁係冇嚟睇�
 private val JYUTPING_TONE_REGEX = Regex("\\b[a-zA-Z]+[1-6]\\b")
 
 /** 判断歌词是否为日语或粤语（仅日语/粤语且带注音时展示「音」按钮） */
-/** 同听雷达全屏浮层：展示「XX人在听」及同心圆环绕听众头像，点击任意头像直达对方主页 */
-@Composable
-private fun SongListenersRadarOverlay(
-    track: Track,
-    info: SongListenersInfo?,
-    isLoading: Boolean,
-    myAvatarUrl: String?,
-    deepBackdrop: Color,
-    onClose: () -> Unit,
-    onOpenUser: (Long) -> Unit
-) {
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val users = info?.users.orEmpty()
-    // 按画布宽高比例设计的 9 组错位槽位（内圈 4 人 + 外圈 5 人），充分利用竖屏上下空间
-    val normalizedSlots = remember {
-        listOf(
-            -0.24f to -0.44f,
-            0.84f to -0.40f,
-            -0.88f to 0.16f,
-            0.24f to 0.45f,
-            0.52f to -0.86f,
-            -0.90f to -0.82f,
-            0.90f to 0.14f,
-            -0.64f to 0.86f,
-            0.78f to 0.86f
-        )
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(deepBackdrop)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // 顶部返回栏
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "关闭在听雷达",
-                        tint = Color.White
-                    )
-                }
-            }
-
-            // 居中标题与歌曲名
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "${info?.countDisplay ?: "--"}人在听",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${track.name} - ${track.artistText}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // 同心圆听众雷达主视觉区
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clipToBounds()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-
-                // 同心圆环背景：自然延伸铺满画布
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val baseR = minOf(size.width, size.height)
-                    listOf(0.22f, 0.40f, 0.58f, 0.78f).forEachIndexed { idx, factor ->
-                        drawCircle(
-                            color = Color.White.copy(alpha = (0.09f - idx * 0.018f).coerceAtLeast(0.025f)),
-                            radius = baseR * factor,
-                            center = androidx.compose.ui.geometry.Offset(cx, cy),
-                            style = Stroke(width = 1.2.dp.toPx())
-                        )
-                    }
-                }
-
-                // 中心当前用户头像
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(74.dp)
-                            .clip(CircleShape)
-                            .background(primaryColor.copy(alpha = 0.25f))
-                            .padding(3.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!myAvatarUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = myAvatarUrl,
-                                contentDescription = "我",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = "我",
-                                tint = Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "你正在听",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f)
-                    )
-                }
-
-                // 环绕真实听众头像节点（结合宽屏/竖屏自适应与 AABB 防碰撞排斥，杜绝重叠）
-                if (isLoading && users.isEmpty()) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        color = primaryColor,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 24.dp)
-                            .size(28.dp)
-                    )
-                } else {
-                    val radarUsers = users.take(normalizedSlots.size)
-                    val nodeW = 92f
-                    val nodeH = 92f
-                    val padX = 4f
-                    val padY = 6f
-                    val w = maxWidth.value
-                    val h = maxHeight.value
-
-                    val resolvedPositions = remember(w, h, radarUsers.size) {
-                        val halfW = (w - nodeW) / 2f - padX
-                        val halfH = (h - nodeH) / 2f - padY
-                        val cx = w / 2f
-                        val cy = h / 2f
-                        val minX = padX
-                        val maxX = (w - nodeW - padX).coerceAtLeast(minX)
-                        val minY = padY
-                        val maxY = (h - nodeH - padY).coerceAtLeast(minY)
-
-                        val xs = FloatArray(radarUsers.size)
-                        val ys = FloatArray(radarUsers.size)
-                        for (i in radarUsers.indices) {
-                            val (nx, ny) = normalizedSlots[i]
-                            xs[i] = (cx + nx * halfW - nodeW / 2f).coerceIn(minX, maxX)
-                            ys[i] = (cy + ny * halfH - nodeH / 2f).coerceIn(minY, maxY)
-                        }
-
-                        // 中心头像安全区（含底部“你正在听”文案与留白）
-                        val centerBoxW = 104f
-                        val centerBoxH = 112f
-                        val reqW = nodeW + 6f
-                        val reqH = nodeH + 6f
-
-                        // 迭代分离碰撞：确保任何头像/文字既不撞中心，也不两两重叠
-                        repeat(18) {
-                            for (i in radarUsers.indices) {
-                                val icx = xs[i] + nodeW / 2f
-                                val icy = ys[i] + nodeH / 2f
-                                val dxC = icx - cx
-                                val dyC = icy - cy
-                                val minDxC = (nodeW + centerBoxW) / 2f
-                                val minDyC = (nodeH + centerBoxH) / 2f
-                                val ovXC = minDxC - kotlin.math.abs(dxC)
-                                val ovYC = minDyC - kotlin.math.abs(dyC)
-                                if (ovXC > 0f && ovYC > 0f) {
-                                    if (ovXC < ovYC) {
-                                        xs[i] += if (dxC >= 0f) ovXC else -ovXC
-                                    } else {
-                                        ys[i] += if (dyC >= 0f) ovYC else -ovYC
-                                    }
-                                }
-                            }
-                            for (i in radarUsers.indices) {
-                                for (j in i + 1 until radarUsers.size) {
-                                    val dx = (xs[j] - xs[i])
-                                    val dy = (ys[j] - ys[i])
-                                    val ovX = reqW - kotlin.math.abs(dx)
-                                    val ovY = reqH - kotlin.math.abs(dy)
-                                    if (ovX > 0f && ovY > 0f) {
-                                        if (ovX < ovY) {
-                                            val shift = ovX / 2f + 0.5f
-                                            val dir = if (dx >= 0f) 1f else -1f
-                                            xs[i] -= dir * shift
-                                            xs[j] += dir * shift
-                                        } else {
-                                            val shift = ovY / 2f + 0.5f
-                                            val dir = if (dy >= 0f) 1f else -1f
-                                            ys[i] -= dir * shift
-                                            ys[j] += dir * shift
-                                        }
-                                    }
-                                }
-                            }
-                            for (i in radarUsers.indices) {
-                                xs[i] = xs[i].coerceIn(minX, maxX)
-                                ys[i] = ys[i].coerceIn(minY, maxY)
-                            }
-                        }
-                        List(radarUsers.size) { i -> xs[i].dp to ys[i].dp }
-                    }
-
-                    radarUsers.forEachIndexed { idx, user ->
-                        val (posX, posY) = resolvedPositions[idx]
-                        val avatarSize = if (idx < 4) 52.dp else 46.dp
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .offset(x = posX, y = posY)
-                                .width(nodeW.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onOpenUser(user.userId) }
-                                .padding(horizontal = 2.dp, vertical = 2.dp)
-                        ) {
-                            AsyncImage(
-                                model = user.avatarUrl,
-                                contentDescription = user.nickname,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(avatarSize)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.12f))
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = user.nickname,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.92f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                            if (user.reason.isNotBlank()) {
-                                Text(
-                                    text = user.reason,
-                                    fontSize = 10.sp,
-                                    color = Color.White.copy(alpha = 0.56f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Text(
-                text = if (users.isNotEmpty()) "点击任意听众头像即可访问 TA 的主页" else "暂时没有公开的同听用户",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.55f),
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 22.dp)
-            )
-        }
-    }
-}
-
 private fun isJapaneseOrCantoneseLyrics(doc: LyricDocument?): Boolean {
     if (doc == null || !doc.hasRomanization) return false
     val sampleLines = doc.lines.take(45)

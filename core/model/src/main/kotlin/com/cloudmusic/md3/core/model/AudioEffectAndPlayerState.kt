@@ -50,28 +50,6 @@ data class AudioEffectConfig(
     val virtualizerLevel: Float = 0f
 )
 
-enum class PlaybackSource {
-    ONLINE,
-    CLOUD_DISK,
-    LOCAL_DOWNLOAD
-}
-
-data class SongListenerUser(
-    val userId: Long,
-    val nickname: String,
-    val avatarUrl: String,
-    val reason: String = "",
-    val isVip: Boolean = false,
-    val vipLevel: Int = 0
-)
-
-data class SongListenersInfo(
-    val trackId: Long,
-    val onlineCount: Int,
-    val countDisplay: String,
-    val users: List<SongListenerUser> = emptyList()
-)
-
 data class PlayerState(
     val currentTrack: Track? = null,
     val queue: List<Track> = emptyList(),
@@ -85,7 +63,6 @@ data class PlayerState(
     val preferredQuality: AudioQuality = AudioQuality.LOSSLESS,
     val activePlaybackUrl: PlaybackUrl? = null,
     val chorusSegments: List<ChorusSegment> = emptyList(),
-    val playbackSource: PlaybackSource = PlaybackSource.ONLINE,
     val errorMessage: String? = null
 ) {
     val hasActiveTrack: Boolean get() = currentTrack != null
