@@ -49,6 +49,8 @@ data class UserPreferences(
     val progressBarStyle: ProgressBarStyle = ProgressBarStyle.CAPSULE,
     val showRomanizedLyrics: Boolean = true,
     val showTranslatedLyrics: Boolean = true,
+    val desktopLyricsEnabled: Boolean = false,
+    val desktopLyricsLocked: Boolean = false,
     val allowMixWithOtherApps: Boolean = false,
     val audioEffectConfig: AudioEffectConfig = AudioEffectConfig(),
     val lastLoggedInUserId: Long? = null
@@ -91,6 +93,8 @@ class UserPreferencesRepository @Inject constructor(
             progressBarStyle = progressBarStyle,
             showRomanizedLyrics = prefs[KEY_SHOW_ROMA_LYRICS] ?: true,
             showTranslatedLyrics = prefs[KEY_SHOW_TRANS_LYRICS] ?: true,
+            desktopLyricsEnabled = prefs[KEY_DESKTOP_LYRICS_ENABLED] ?: false,
+            desktopLyricsLocked = prefs[KEY_DESKTOP_LYRICS_LOCKED] ?: false,
             allowMixWithOtherApps = prefs[KEY_ALLOW_MIX_PLAYBACK] ?: false,
             audioEffectConfig = eqConfig,
             lastLoggedInUserId = uid
@@ -149,6 +153,14 @@ class UserPreferencesRepository @Inject constructor(
         context.userPrefsDataStore.edit { it[KEY_SHOW_TRANS_LYRICS] = enabled }
     }
 
+    suspend fun setDesktopLyricsEnabled(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[KEY_DESKTOP_LYRICS_ENABLED] = enabled }
+    }
+
+    suspend fun setDesktopLyricsLocked(locked: Boolean) {
+        context.userPrefsDataStore.edit { it[KEY_DESKTOP_LYRICS_LOCKED] = locked }
+    }
+
     suspend fun setAllowMixWithOtherApps(enabled: Boolean) {
         context.userPrefsDataStore.edit { it[KEY_ALLOW_MIX_PLAYBACK] = enabled }
     }
@@ -183,6 +195,8 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_PROGRESS_BAR_STYLE = stringPreferencesKey("progress_bar_style")
         private val KEY_SHOW_ROMA_LYRICS = booleanPreferencesKey("show_romanized_lyrics")
         private val KEY_SHOW_TRANS_LYRICS = booleanPreferencesKey("show_translated_lyrics")
+        private val KEY_DESKTOP_LYRICS_ENABLED = booleanPreferencesKey("desktop_lyrics_enabled")
+        private val KEY_DESKTOP_LYRICS_LOCKED = booleanPreferencesKey("desktop_lyrics_locked")
         private val KEY_ALLOW_MIX_PLAYBACK = booleanPreferencesKey("allow_mix_with_other_apps")
         private val KEY_AUDIO_EFFECT = stringPreferencesKey("audio_effect_config")
         private val KEY_LAST_UID = stringPreferencesKey("last_logged_in_uid")

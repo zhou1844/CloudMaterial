@@ -913,6 +913,8 @@ fun FullPlayerScreen(
                 playbackSpeed = playbackSpeed,
                 sleepTimerRemainingMs = sleepTimerRemainingMs,
                 sleepTimerStopAfterTrack = sleepTimerStopAfterTrack,
+                desktopLyricsEnabled = userPrefs.desktopLyricsEnabled,
+                desktopLyricsLocked = userPrefs.desktopLyricsLocked,
                 onOpenArtist = { artistId ->
                     showSecondaryMenuSheet = false
                     onDismiss()
@@ -934,6 +936,18 @@ fun FullPlayerScreen(
                 onOpenSpeed = {
                     showSecondaryMenuSheet = false
                     showSpeedSheet = true
+                },
+                onToggleDesktopLyrics = {
+                    showSecondaryMenuSheet = false
+                    viewModel.toggleDesktopLyrics(
+                        canDrawOverlays = android.provider.Settings.canDrawOverlays(context)
+                    ) {
+                        val intent = Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:${context.packageName}")
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(intent) }
+                    }
                 },
                 onOpenQuality = {
                     showSecondaryMenuSheet = false

@@ -1282,38 +1282,66 @@ fun PlaylistDetailScreen(
         }
     }
 
-    // 多歌手选择弹窗
+    // 多歌手选择弹窗（纯正 MD3 胶囊风格）
     artistPickerTrack?.let { track ->
         val validArtists = track.artists.filter { it.id > 0L }
         ModalBottomSheet(onDismissRequest = { artistPickerTrack = null }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 28.dp)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "选择要查看的歌手",
                     style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                 )
                 validArtists.forEach { artist ->
-                    ListItem(
-                        leadingContent = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                        headlineContent = { Text(artist.name) },
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable {
                                 artistPickerTrack = null
                                 onOpenArtist(artist.id)
                             }
-                    )
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = artist.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
     }
 
-    // 选择目标自建歌单（单首添加 / 批量复制 / 批量移动）
+    // 选择目标自建歌单（单首添加 / 批量复制 / 批量移动 — 纯正 MD3 胶囊风格）
     playlistPickerMode?.let { mode ->
         val isMove = mode == "move_batch"
         val targets = userCreatedPlaylists.filter { !isMove || it.id != playlistId }
@@ -1321,13 +1349,14 @@ fun PlaylistDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 28.dp)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp)
             ) {
                 Text(
                     text = if (isMove) "移动到歌单" else "复制到歌单",
                     style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
                 )
                 if (targets.isEmpty()) {
                     Text(
@@ -1337,44 +1366,65 @@ fun PlaylistDetailScreen(
                         modifier = Modifier.padding(16.dp)
                     )
                 } else {
-                    targets.forEach { targetPl ->
-                        ListItem(
-                            leadingContent = {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp)
+                    ) {
+                        items(targets, key = { it.id }) { targetPl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable {
+                                        playlistPickerMode = null
+                                        when (mode) {
+                                            "copy_single" -> playlistPickerSingleTrack?.let {
+                                                viewModel.batchCopyTracksToPlaylist(targetPl, listOf(it))
+                                            }
+                                            "copy_batch" -> {
+                                                val list = state.filteredTracks.filter { it.id in selectedTrackIds }
+                                                viewModel.batchCopyTracksToPlaylist(targetPl, list)
+                                                selectionMode = false
+                                                selectedTrackIds = emptySet()
+                                            }
+                                            "move_batch" -> {
+                                                val list = state.filteredTracks.filter { it.id in selectedTrackIds }
+                                                viewModel.batchMoveTracksToPlaylist(playlistId, targetPl, list)
+                                                selectionMode = false
+                                                selectedTrackIds = emptySet()
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
                                 AsyncImage(
                                     model = sizedNcmImageUrl(targetPl.coverUrl, 160),
                                     contentDescription = targetPl.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(44.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                 )
-                            },
-                            headlineContent = { Text(targetPl.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text("${targetPl.trackCount} 首歌曲") },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    playlistPickerMode = null
-                                    when (mode) {
-                                        "copy_single" -> playlistPickerSingleTrack?.let {
-                                            viewModel.batchCopyTracksToPlaylist(targetPl, listOf(it))
-                                        }
-                                        "copy_batch" -> {
-                                            val list = state.filteredTracks.filter { it.id in selectedTrackIds }
-                                            viewModel.batchCopyTracksToPlaylist(targetPl, list)
-                                            selectionMode = false
-                                            selectedTrackIds = emptySet()
-                                        }
-                                        "move_batch" -> {
-                                            val list = state.filteredTracks.filter { it.id in selectedTrackIds }
-                                            viewModel.batchMoveTracksToPlaylist(playlistId, targetPl, list)
-                                            selectionMode = false
-                                            selectedTrackIds = emptySet()
-                                        }
-                                    }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = targetPl.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${targetPl.trackCount} 首歌曲",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                        )
+                            }
+                        }
                     }
                 }
             }

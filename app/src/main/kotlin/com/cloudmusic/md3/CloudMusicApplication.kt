@@ -9,10 +9,12 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.cloudmusic.md3.core.audio.DesktopLyricsOverlayManager
 import com.cloudmusic.md3.core.logger.CloudLogger
 import com.cloudmusic.md3.core.logger.LogLevel
 import com.cloudmusic.md3.core.logger.RollingFileLogSink
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -28,10 +30,15 @@ import java.util.concurrent.TimeUnit
 
 @HiltAndroidApp
 class CloudMusicApplication : Application(), SingletonImageLoader.Factory {
+
+    @Inject
+    lateinit var desktopLyricsOverlayManager: DesktopLyricsOverlayManager
+
     override fun onCreate() {
         super.onCreate()
         initLogging()
         installCrashRecorder()
+        desktopLyricsOverlayManager.startObserving()
         CloudLogger.i("app", "CloudMaterial started (v${BuildConfig.VERSION_NAME}, debug=${BuildConfig.DEBUG})")
     }
 

@@ -105,6 +105,11 @@ class SettingsViewModel @Inject constructor(
     fun setDownloadQuality(q: AudioQuality) = viewModelScope.launch { prefsRepo.setDownloadQuality(q) }
     fun setAutoDownloadLyrics(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoDownloadLyrics(enabled) }
     fun setAllowMixWithOtherApps(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAllowMixWithOtherApps(enabled) }
+    fun setDesktopLyricsEnabled(enabled: Boolean) = viewModelScope.launch {
+        prefsRepo.setDesktopLyricsEnabled(enabled)
+        if (!enabled) prefsRepo.setDesktopLyricsLocked(false)
+    }
+    fun setDesktopLyricsLocked(locked: Boolean) = viewModelScope.launch { prefsRepo.setDesktopLyricsLocked(locked) }
 
     fun saveDownloadFolder(treeUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -447,6 +452,64 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    val settingsCtx = androidx.compose.ui.platform.LocalContext.current
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("悬浮窗桌面歌词", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = when {
+                                    prefs.desktopLyricsEnabled && prefs.desktopLyricsLocked -> "已开启（当前已锁定防误触）"
+                                    prefs.desktopLyricsEnabled -> "已开启 · 拖动调整位置，轻点展开控制条"
+                                    else -> "Pure MD3 胶囊风格，在桌面与其他应用上方同步显示歌词"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = prefs.desktopLyricsEnabled,
+                            onCheckedChange = { wantEnable ->
+                                if (wantEnable && !android.provider.Settings.canDrawOverlays(settingsCtx)) {
+                                    com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier.post(
+                                        title = "需要悬浮窗权限",
+                                        subtitle = "请在系统设置中允许 CloudMaterial 显示在其他应用上层",
+                                        type = com.cloudmusic.md3.core.designsystem.components.DynamicPillType.ERROR,
+                                        durationMs = 3400L
+                                    )
+                                    val intent = Intent(
+                                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${settingsCtx.packageName}")
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    runCatching { settingsCtx.startActivity(intent) }
+                                } else {
+                                    viewModel.setDesktopLyricsEnabled(wantEnable)
+                                }
+                            }
+                        )
+                    }
+                    if (prefs.desktopLyricsEnabled && prefs.desktopLyricsLocked) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.setDesktopLyricsLocked(false)
+                                com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier.post(
+                                    title = "已解锁桌面歌词",
+                                    subtitle = "现在可以重新拖动或操作控制条",
+                                    type = com.cloudmusic.md3.core.designsystem.components.DynamicPillType.SUCCESS,
+                                    durationMs = 2000L
+                                )
+                            },
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("解锁桌面歌词位置")
+                        }
+                    }
+
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),

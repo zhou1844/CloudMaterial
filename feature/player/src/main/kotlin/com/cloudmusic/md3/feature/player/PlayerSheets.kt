@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material.icons.rounded.Timer
@@ -807,11 +808,14 @@ internal fun SecondaryMenuSheetContent(
     playbackSpeed: Float = 1.0f,
     sleepTimerRemainingMs: Long? = null,
     sleepTimerStopAfterTrack: Boolean = false,
+    desktopLyricsEnabled: Boolean = false,
+    desktopLyricsLocked: Boolean = false,
     onOpenArtist: (Long) -> Unit,
     onOpenArtistPicker: () -> Unit,
     onOpenAlbum: (Long) -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
     onOpenSpeed: () -> Unit = {},
+    onToggleDesktopLyrics: () -> Unit = {},
     onOpenQuality: () -> Unit = {},
     onOpenListenTogether: () -> Unit = {},
     onShareTrack: () -> Unit = {},
@@ -966,6 +970,19 @@ internal fun SecondaryMenuSheetContent(
                 modifier = Modifier.weight(1f)
             )
         }
+
+        // 第 6 行：悬浮窗桌面歌词（MD3 胶囊全宽入口）
+        Md3MenuCapsule(
+            icon = Icons.Rounded.Subtitles,
+            label = when {
+                desktopLyricsEnabled && desktopLyricsLocked -> "桌面歌词 · 已锁定（点此解锁）"
+                desktopLyricsEnabled -> "桌面歌词 · 已开启"
+                else -> "开启悬浮窗桌面歌词"
+            },
+            highlighted = desktopLyricsEnabled,
+            onClick = onToggleDesktopLyrics,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

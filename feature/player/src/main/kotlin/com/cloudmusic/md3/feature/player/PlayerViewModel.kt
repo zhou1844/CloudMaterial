@@ -118,6 +118,32 @@ class PlayerViewModel @Inject constructor(
         playerController.cancelSleepTimer()
         DynamicIslandNotifier.post("已关闭定时关闭", type = DynamicPillType.SUCCESS, durationMs = 1800L)
     }
+
+    /** 开关或解锁悬浮窗桌面歌词 */
+    fun toggleDesktopLyrics(canDrawOverlays: Boolean, onNeedOverlayPermission: () -> Unit) {
+        val prefs = preferences.value
+        if (prefs.desktopLyricsEnabled && prefs.desktopLyricsLocked) {
+            viewModelScope.launch { prefsRepo.setDesktopLyricsLocked(false) }
+            DynamicIslandNotifier.post("已解锁桌面歌词", "现在可自由拖动与操作", DynamicPillType.SUCCESS, durationMs = 2000L)
+            return
+        }
+        val wantEnable = !prefs.desktopLyricsEnabled
+        if (wantEnable && !canDrawOverlays) {
+            DynamicIslandNotifier.post("请先授予悬浮窗权限", "授权后即可开启桌面歌词", DynamicPillType.ERROR, durationMs = 3000L)
+            onNeedOverlayPermission()
+            return
+        }
+        viewModelScope.launch {
+            prefsRepo.setDesktopLyricsEnabled(wantEnable)
+            if (!wantEnable) prefsRepo.setDesktopLyricsLocked(false)
+        }
+        DynamicIslandNotifier.post(
+            title = if (wantEnable) "已开启桌面歌词" else "已关闭桌面歌词",
+            subtitle = if (wantEnable) "可自由拖动，轻点歌词可展开控制条" else null,
+            type = DynamicPillType.SUCCESS,
+            durationMs = 2200L
+        )
+    }
     val activeDownloads: StateFlow<Map<Long, DownloadProgress>> = downloadManager.activeDownloads
 
     val customEqPresets: StateFlow<List<EqPreset>> = playerController.customEqPresets

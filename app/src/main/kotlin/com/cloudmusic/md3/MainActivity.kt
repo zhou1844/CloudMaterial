@@ -47,6 +47,8 @@ import com.cloudmusic.md3.core.datastore.UserPreferences
 import com.cloudmusic.md3.core.datastore.UserPreferencesRepository
 import com.cloudmusic.md3.core.designsystem.motion.MotionConfig
 import com.cloudmusic.md3.core.designsystem.theme.AlbumPalette
+import androidx.compose.ui.graphics.toArgb
+import com.cloudmusic.md3.core.audio.DesktopLyricsOverlayManager
 import com.cloudmusic.md3.core.designsystem.theme.CloudMusicMd3Theme
 import com.cloudmusic.md3.core.designsystem.theme.DynamicColorEngine
 import com.cloudmusic.md3.ui.CloudMusicAppRoot
@@ -67,6 +69,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var prefsRepo: UserPreferencesRepository
+
+    @Inject
+    lateinit var desktopLyricsOverlayManager: DesktopLyricsOverlayManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +100,14 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+
+            // 同步当前动态主题色到桌面歌词悬浮窗，保持与软件整体 MD3 配色统一
+            LaunchedEffect(albumPalette) {
+                desktopLyricsOverlayManager.updateThemeColors(
+                    deepSurfaceArgb = albumPalette.deepBackdrop.toArgb(),
+                    accentColorArgb = albumPalette.primaryGlow.toArgb()
+                )
             }
 
             LaunchedEffect(coverUrl, prefs.dynamicCoverColorEnabled, customPalette) {
