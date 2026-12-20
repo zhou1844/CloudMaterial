@@ -74,6 +74,7 @@ import com.cloudmusic.md3.core.ncm.NcmClient
 import com.cloudmusic.md3.core.ncm.api.NcmAudioFingerprinter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,6 +86,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 enum class RecognizePhase {
@@ -119,6 +121,7 @@ class RecognizeViewModel @Inject constructor(
     val uiState: StateFlow<RecognizePageUiState> = _uiState.asStateFlow()
 
     private var recognizeJob: Job? = null
+    private val earlyStopFlag = AtomicBoolean(false)
 
     init {
         refreshHistory()
@@ -252,37 +255,60 @@ class RecognizeViewModel @Inject constructor(
         return merged.values.toList()
     }
 
-    /** 麦克风实时听歌识曲（录制 6 秒并进行多窗口声纹匹配） */
+    private fun friendlyErrorMessage(err: Throwable, fallback: String): String {
+        val raw = err.message?.trim().orEmpty()
+        if (raw.isEmpty()) return fallback
+        // 避免将英文底层异常原文直接暴露在界面上
+        val hasChinese = raw.any { it in '\u4E00'..'\u9FFF' }
+        return if (hasChinese) raw else fallback
+    }
+
+    /** 麦克风实时听歌识曲（最长录制 15 秒，录音期间可随时提前结束并立即识别） */
     fun startMicRecognize() {
         recognizeJob?.cancel()
+        earlyStopFlag.set(false)
         if (playerController.playerState.value.isPlaying) {
             playerController.setPlaying(false)
         }
         _uiState.update {
             it.copy(
                 phase = RecognizePhase.RECORDING,
-                statusText = "正在聆听周围音乐 (0/6s)...",
+                statusText = "正在聆听周围音乐 (0/15秒)，可随时提前结束并识别",
                 level = 0f,
                 elapsedSec = 0,
                 errorMessage = null
             )
         }
         recognizeJob = viewModelScope.launch {
-            runCatching {
+            try {
                 val audio = AudioRecognizeHelper.recordMicMono8k(
-                    durationSec = 6,
+                    durationSec = 15,
+                    shouldStopEarly = { earlyStopFlag.get() },
                     onLevel = { lv -> _uiState.update { it.copy(level = lv) } },
                     onProgressSec = { sec ->
                         _uiState.update {
-                            it.copy(elapsedSec = sec, statusText = "正在聆听周围音乐 (${sec}/6s)...")
+                            it.copy(
+                                elapsedSec = sec,
+                                statusText = "正在聆听周围音乐 (${sec}/15秒)，点击停止可提前识别"
+                            )
                         }
                     }
                 )
-                _uiState.update {
-                    it.copy(phase = RecognizePhase.MATCHING, level = 0f, statusText = "正在生成多窗口声纹并匹配网易云曲库...")
+                val capturedSec = audio.monoPcm.size.toFloat() / audio.sampleRate.toFloat()
+                if (capturedSec < 1.8f) {
+                    _uiState.update {
+                        it.copy(
+                            phase = RecognizePhase.IDLE,
+                            level = 0f,
+                            statusText = "录音时长不足 2 秒，请稍多录制一会再识别"
+                        )
+                    }
+                    return@launch
                 }
-                matchMultiWindow(audio.monoPcm, audio.sampleRate)
-            }.onSuccess { tracks ->
+                _uiState.update {
+                    it.copy(phase = RecognizePhase.MATCHING, level = 0f, statusText = "正在分析声纹并匹配曲库...")
+                }
+                val tracks = matchMultiWindow(audio.monoPcm, audio.sampleRate)
                 if (tracks.isNotEmpty()) {
                     _uiState.update {
                         it.copy(
@@ -302,22 +328,38 @@ class RecognizeViewModel @Inject constructor(
                         )
                     }
                 }
-            }.onFailure { err ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
                 log.e("Mic recognize failed", err)
+                val msg = friendlyErrorMessage(err, "听歌识曲失败，请稍后重试")
                 _uiState.update {
                     it.copy(
                         phase = RecognizePhase.ERROR,
-                        statusText = err.message ?: "听歌识曲失败",
-                        errorMessage = err.message ?: "听歌识曲失败"
+                        statusText = msg,
+                        errorMessage = msg
                     )
                 }
             }
         }
     }
 
+    /** 录音阶段提前结束并立即使用已录片段进行识别 */
+    fun finishEarlyAndRecognize() {
+        if (_uiState.value.phase == RecognizePhase.RECORDING) {
+            earlyStopFlag.set(true)
+            _uiState.update {
+                it.copy(statusText = "正在结束录音并立即识别...")
+            }
+        } else {
+            cancelOngoingTask()
+        }
+    }
+
     /** 导入视频/音频提取最长 15 秒音轨进行多窗口识曲 */
     fun recognizeFromVideoUri(uri: Uri) {
         recognizeJob?.cancel()
+        earlyStopFlag.set(false)
         _uiState.update {
             it.copy(
                 phase = RecognizePhase.DECODING_VIDEO,
@@ -327,13 +369,12 @@ class RecognizeViewModel @Inject constructor(
             )
         }
         recognizeJob = viewModelScope.launch {
-            runCatching {
+            try {
                 val audio = AudioRecognizeHelper.extractMonoPcmFromMediaUri(appContext, uri, maxCaptureSec = 15)
                 _uiState.update {
-                    it.copy(phase = RecognizePhase.MATCHING, statusText = "正在进行多窗口视频声纹匹配...")
+                    it.copy(phase = RecognizePhase.MATCHING, statusText = "正在分析视频音轨并匹配曲库...")
                 }
-                matchMultiWindow(audio.monoPcm, audio.sampleRate)
-            }.onSuccess { tracks ->
+                val tracks = matchMultiWindow(audio.monoPcm, audio.sampleRate)
                 if (tracks.isNotEmpty()) {
                     _uiState.update {
                         it.copy(
@@ -353,13 +394,16 @@ class RecognizeViewModel @Inject constructor(
                         )
                     }
                 }
-            }.onFailure { err ->
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
                 log.e("Video recognize failed", err)
+                val msg = friendlyErrorMessage(err, "视频识曲失败，请检查文件格式后重试")
                 _uiState.update {
                     it.copy(
                         phase = RecognizePhase.ERROR,
-                        statusText = err.message ?: "视频识曲失败",
-                        errorMessage = err.message ?: "视频识曲失败"
+                        statusText = msg,
+                        errorMessage = msg
                     )
                 }
             }
@@ -368,6 +412,7 @@ class RecognizeViewModel @Inject constructor(
 
     /** 仅停止当前录音/匹配任务，不清空已识别结果和历史记录 */
     fun cancelOngoingTask() {
+        earlyStopFlag.set(false)
         recognizeJob?.cancel()
         recognizeJob = null
         _uiState.update {
@@ -524,7 +569,11 @@ fun RecognizeScreen(
                                     else MaterialTheme.colorScheme.primaryContainer
                                 )
                                 .clickable {
-                                    if (isBusy) viewModel.cancelOngoingTask() else triggerMicRecognize()
+                                    when (state.phase) {
+                                        RecognizePhase.RECORDING -> viewModel.finishEarlyAndRecognize()
+                                        RecognizePhase.DECODING_VIDEO, RecognizePhase.MATCHING -> viewModel.cancelOngoingTask()
+                                        else -> triggerMicRecognize()
+                                    }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -568,7 +617,13 @@ fun RecognizeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = { if (isBusy) viewModel.cancelOngoingTask() else triggerMicRecognize() },
+                            onClick = {
+                                when (state.phase) {
+                                    RecognizePhase.RECORDING -> viewModel.finishEarlyAndRecognize()
+                                    RecognizePhase.DECODING_VIDEO, RecognizePhase.MATCHING -> viewModel.cancelOngoingTask()
+                                    else -> triggerMicRecognize()
+                                }
+                            },
                             shape = RoundedCornerShape(999.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
@@ -582,7 +637,11 @@ fun RecognizeScreen(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (isBusy) "停止识曲" else "麦克风识曲",
+                                text = when (state.phase) {
+                                    RecognizePhase.RECORDING -> "结束并识别"
+                                    RecognizePhase.DECODING_VIDEO, RecognizePhase.MATCHING -> "取消识别"
+                                    else -> "麦克风识曲"
+                                },
                                 maxLines = 1,
                                 softWrap = false
                             )

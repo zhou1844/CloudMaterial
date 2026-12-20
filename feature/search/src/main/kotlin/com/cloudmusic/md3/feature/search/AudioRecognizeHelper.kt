@@ -27,12 +27,13 @@ internal object AudioRecognizeHelper {
     )
 
     /**
-     * 使用系统 AudioRecord 以 8kHz 单声道录制指定时长，
-     * 同时回调实时音量电平（0f..1f）与已录制秒数。
+     * 使用系统 AudioRecord 以 8kHz 单声道录制指定时长（最长 15 秒），
+     * 支持通过 shouldStopEarly 提前结束录音并保留已采集音频用于立即识别。
      */
     @SuppressLint("MissingPermission")
     suspend fun recordMicMono8k(
         durationSec: Int,
+        shouldStopEarly: () -> Boolean = { false },
         onLevel: (Float) -> Unit,
         onProgressSec: (Int) -> Unit
     ): DecodedAudio = withContext(Dispatchers.IO) {
@@ -59,7 +60,7 @@ internal object AudioRecognizeHelper {
 
         try {
             recorder.startRecording()
-            while (written < totalSamples && currentCoroutineContext().isActive) {
+            while (written < totalSamples && currentCoroutineContext().isActive && !shouldStopEarly()) {
                 val toRead = minOf(chunk.size, totalSamples - written)
                 val read = recorder.read(chunk, 0, toRead)
                 if (read > 0) {

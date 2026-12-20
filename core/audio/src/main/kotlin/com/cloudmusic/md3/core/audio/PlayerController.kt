@@ -82,6 +82,9 @@ class PlayerController @Inject constructor(
     /** 本机离线听歌历史记录（播一首记一首，纯本地 JSON 持久化，不联网） */
     private val historyJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     private val historyFile: java.io.File get() = java.io.File(context.filesDir, "local_play_history.json")
+    private val lastPlaybackFile: java.io.File get() = java.io.File(context.filesDir, "last_playback_state.json")
+    @Volatile
+    private var lastPlaybackSavedAtMs: Long = 0L
     private val _playHistory = MutableStateFlow<List<Track>>(emptyList())
     val playHistory: StateFlow<List<Track>> = _playHistory.asStateFlow()
 
@@ -104,8 +107,98 @@ class PlayerController @Inject constructor(
 
     init {
         loadLocalPlayHistory()
+        restoreLastPlaybackState()
         observePreferences()
         attachExoPlayerListener()
+    }
+
+    /** 启动时恢复上次退出前的播放曲目、队列与进度（保持暂停态，绝不自动播放） */
+    private fun restoreLastPlaybackState() {
+        scope.launch(Dispatchers.IO) {
+            val savedObj = runCatching {
+                if (!lastPlaybackFile.exists()) return@runCatching null
+                org.json.JSONObject(lastPlaybackFile.readText())
+            }.getOrNull() ?: return@launch
+
+            val queue = runCatching {
+                val rawQueue = savedObj.optString("queueJson")
+                if (rawQueue.isBlank()) emptyList()
+                else historyJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(Track.serializer()), rawQueue)
+            }.getOrDefault(emptyList())
+            if (queue.isEmpty()) return@launch
+
+            val safeIdx = savedObj.optInt("currentIndex", 0).coerceIn(0, queue.lastIndex)
+            val restoredTrack = queue[safeIdx]
+            val restoredDuration = savedObj.optLong("durationMs", 0L).takeIf { it > 0L } ?: restoredTrack.durationMs
+            val restoredPos = savedObj.optLong("positionMs", 0L).coerceIn(0L, restoredDuration.coerceAtLeast(0L))
+
+            var applied = false
+            _playerState.update { cur ->
+                if (cur.currentTrack != null) cur
+                else {
+                    applied = true
+                    cur.copy(
+                        queue = queue,
+                        currentIndex = safeIdx,
+                        currentTrack = restoredTrack,
+                        isPlaying = false,
+                        isBuffering = false,
+                        positionMs = restoredPos,
+                        durationMs = restoredDuration
+                    )
+                }
+            }
+            if (applied) {
+                log.i("Restored last playback state: track=${restoredTrack.name}, pos=${restoredPos}ms (paused)")
+                // 静默预载歌词与高潮点（不触发播放）
+                val localRecord = runCatching { downloadDao.getByTrackId(restoredTrack.id) }.getOrNull()
+                val offlineLyrics = localRecord?.lyricsJson?.let { raw ->
+                    runCatching { historyJson.decodeFromString<LyricDocument>(raw) }.getOrNull()
+                }
+                val lyricsDoc = offlineLyrics ?: runCatching { ncmClient.song.fetchLyrics(restoredTrack.id) }.getOrNull()
+                if (_playerState.value.currentTrack?.id == restoredTrack.id && lyricsDoc != null) {
+                    _lyrics.value = lyricsDoc
+                }
+                val chorus = runCatching { ncmClient.song.fetchChorusSegments(restoredTrack.id) }.getOrDefault(emptyList())
+                if (_playerState.value.currentTrack?.id == restoredTrack.id && chorus.isNotEmpty()) {
+                    _playerState.update { it.copy(chorusSegments = chorus) }
+                }
+            }
+        }
+    }
+
+    /** 持久化当前播放曲目、队列与进度到本地 */
+    private fun saveLastPlaybackState(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPlaybackSavedAtMs < 3_500L) return
+        val state = _playerState.value
+        val activeTrack = state.currentTrack ?: return
+        lastPlaybackSavedAtMs = now
+        val rawQueue = state.queue.ifEmpty { listOf(activeTrack) }
+        val safeIdx = state.currentIndex.coerceIn(0, rawQueue.lastIndex)
+        // 控制持久化队列长度在 200 首以内并确保当前曲目在窗口内
+        val (trimmedQueue, trimmedIdx) = if (rawQueue.size <= 200) {
+            rawQueue to safeIdx
+        } else {
+            val start = (safeIdx - 50).coerceAtLeast(0).coerceAtMost(rawQueue.size - 200)
+            rawQueue.subList(start, start + 200) to (safeIdx - start)
+        }
+        val posMs = state.positionMs.coerceAtLeast(0L)
+        val durMs = state.durationMs.coerceAtLeast(activeTrack.durationMs)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val queueJson = historyJson.encodeToString(
+                    kotlinx.serialization.builtins.ListSerializer(Track.serializer()),
+                    trimmedQueue
+                )
+                val obj = org.json.JSONObject()
+                    .put("currentIndex", trimmedIdx)
+                    .put("positionMs", posMs)
+                    .put("durationMs", durMs)
+                    .put("queueJson", queueJson)
+                lastPlaybackFile.writeText(obj.toString())
+            }
+        }
     }
 
     private fun loadLocalPlayHistory() {
@@ -173,7 +266,12 @@ class PlayerController @Inject constructor(
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _playerState.update { it.copy(isPlaying = isPlaying) }
-                if (isPlaying) startProgressPolling() else stopProgressPolling()
+                if (isPlaying) {
+                    startProgressPolling()
+                } else {
+                    stopProgressPolling()
+                    saveLastPlaybackState(force = true)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -254,6 +352,7 @@ class PlayerController @Inject constructor(
             )
         }
         loadAndPlay(target, startPositionMs = startPositionMs, autoPlay = autoPlay)
+        saveLastPlaybackState(force = true)
     }
 
     /** 静默更新播放队列与当前索引（不打断当前播放，供漫游后台预加载使用） */
@@ -313,8 +412,11 @@ class PlayerController @Inject constructor(
 
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
-        exoPlayer.seekTo(clamped)
+        if (exoPlayer.playbackState != Player.STATE_IDLE) {
+            exoPlayer.seekTo(clamped)
+        }
         _playerState.update { it.copy(positionMs = clamped) }
+        saveLastPlaybackState(force = true)
     }
 
     fun skipNext() {
@@ -615,6 +717,7 @@ class PlayerController @Inject constructor(
                         durationMs = exoPlayer.duration.takeIf { d -> d > 0L } ?: it.durationMs
                     )
                 }
+                saveLastPlaybackState(force = false)
                 delay(60L)
             }
         }

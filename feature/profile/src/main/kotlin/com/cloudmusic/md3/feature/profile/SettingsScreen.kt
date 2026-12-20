@@ -1,8 +1,10 @@
 package com.cloudmusic.md3.feature.profile
 
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,20 +33,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,7 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -67,6 +79,8 @@ import com.cloudmusic.md3.core.datastore.ProgressBarStyle
 import com.cloudmusic.md3.core.datastore.ThemeMode
 import com.cloudmusic.md3.core.datastore.UserPreferences
 import com.cloudmusic.md3.core.datastore.UserPreferencesRepository
+import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
+import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.designsystem.components.FrostedCard
 import com.cloudmusic.md3.core.designsystem.components.Md3MusicProgressBar
 import com.cloudmusic.md3.core.designsystem.theme.AlbumPalette
@@ -75,13 +89,31 @@ import com.cloudmusic.md3.core.model.ChorusSegment
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import javax.inject.Inject
+
+private const val CURRENT_APP_VERSION = "0.3"
+private const val GITHUB_REPO_URL = "https://github.com/zhou1844/CloudMaterial"
+private const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/zhou1844/CloudMaterial/releases/latest"
+private const val GITHUB_ACCELERATE_PREFIX = "https://ghfast.top/"
+
+data class AppUpdateInfo(
+    val versionTag: String,
+    val releaseNotes: String,
+    val apkDownloadUrl: String,
+    val acceleratedDownloadUrl: String,
+    val htmlUrl: String
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -148,6 +180,143 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    private val _checkingUpdate = MutableStateFlow(false)
+    val checkingUpdate: StateFlow<Boolean> = _checkingUpdate.asStateFlow()
+
+    private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
+
+    fun dismissUpdateDialog() {
+        _availableUpdate.value = null
+    }
+
+    /** 检查 GitHub 最新 Release（自动支持国内镜像加速通道） */
+    fun checkAppUpdate() {
+        if (_checkingUpdate.value) return
+        viewModelScope.launch {
+            _checkingUpdate.value = true
+            val result = withContext(Dispatchers.IO) {
+                fetchLatestReleaseInfo()
+            }
+            _checkingUpdate.value = false
+            result.onSuccess { info ->
+                if (info == null) {
+                    DynamicIslandNotifier.post("当前已是最新版本", "v$CURRENT_APP_VERSION", DynamicPillType.SUCCESS, durationMs = 2200L)
+                } else if (isRemoteVersionNewer(info.versionTag, CURRENT_APP_VERSION)) {
+                    _availableUpdate.value = info
+                } else {
+                    DynamicIslandNotifier.post("当前已是最新版本", "v$CURRENT_APP_VERSION", DynamicPillType.SUCCESS, durationMs = 2200L)
+                }
+            }.onFailure {
+                DynamicIslandNotifier.post("检查更新失败", "请检查网络连接后重试", DynamicPillType.ERROR, durationMs = 2400L)
+            }
+        }
+    }
+
+    /** 通过加速镜像直接调用系统 DownloadManager 下载新版本 APK */
+    fun startAcceleratedUpdateDownload(info: AppUpdateInfo) {
+        val urlToUse = info.acceleratedDownloadUrl.ifBlank { info.apkDownloadUrl }
+        if (urlToUse.isBlank()) {
+            openExternalUrl(info.htmlUrl.ifBlank { "$GITHUB_REPO_URL/releases" })
+            return
+        }
+        runCatching {
+            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val fileName = "CloudMaterial-${info.versionTag}.apk"
+            val req = DownloadManager.Request(Uri.parse(urlToUse))
+                .setTitle("CloudMaterial ${info.versionTag} 更新包")
+                .setDescription("正在通过加速通道下载更新...")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                .setMimeType("application/vnd.android.package-archive")
+            dm.enqueue(req)
+            _availableUpdate.value = null
+            DynamicIslandNotifier.post("已开始加速下载", "请在通知栏查看下载进度并点击安装", DynamicPillType.SUCCESS, durationMs = 2800L)
+        }.onFailure {
+            openExternalUrl(urlToUse)
+            _availableUpdate.value = null
+        }
+    }
+
+    fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    private fun fetchLatestReleaseInfo(): Result<AppUpdateInfo?> = runCatching {
+        val endpoints = listOf(
+            GITHUB_LATEST_RELEASE_API,
+            "${GITHUB_ACCELERATE_PREFIX}$GITHUB_LATEST_RELEASE_API"
+        )
+        var lastError: Throwable? = null
+        for (endpoint in endpoints) {
+            try {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "CloudMaterial/$CURRENT_APP_VERSION")
+                }
+                val code = conn.responseCode
+                if (code == 404) {
+                    conn.disconnect()
+                    return@runCatching null
+                }
+                if (code in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    conn.disconnect()
+                    val obj = JSONObject(body)
+                    val tag = obj.optString("tag_name").trim().ifBlank { obj.optString("name").trim() }
+                    if (tag.isBlank()) return@runCatching null
+                    val notes = obj.optString("body").trim().ifBlank { "包含性能优化与体验改进。" }
+                    val htmlUrl = obj.optString("html_url").trim().ifBlank { "$GITHUB_REPO_URL/releases" }
+                    val assets = obj.optJSONArray("assets")
+                    var apkUrl = ""
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val asset = assets.optJSONObject(i) ?: continue
+                            val dl = asset.optString("browser_download_url").trim()
+                            if (dl.endsWith(".apk", ignoreCase = true)) {
+                                apkUrl = dl
+                                break
+                            }
+                        }
+                    }
+                    val accelerated = if (apkUrl.startsWith("https://")) {
+                        "${GITHUB_ACCELERATE_PREFIX}$apkUrl"
+                    } else apkUrl
+                    return@runCatching AppUpdateInfo(
+                        versionTag = tag,
+                        releaseNotes = notes,
+                        apkDownloadUrl = apkUrl,
+                        acceleratedDownloadUrl = accelerated,
+                        htmlUrl = htmlUrl
+                    )
+                }
+                conn.disconnect()
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        if (lastError != null) throw lastError
+        null
+    }
+
+    private fun isRemoteVersionNewer(remoteTag: String, currentVersion: String): Boolean {
+        val remoteParts = remoteTag.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val localParts = currentVersion.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val maxLen = maxOf(remoteParts.size, localParts.size)
+        for (i in 0 until maxLen) {
+            val r = remoteParts.getOrElse(i) { 0 }
+            val l = localParts.getOrElse(i) { 0 }
+            if (r != l) return r > l
+        }
+        return false
+    }
+
     fun clearCache(onDone: (String) -> Unit) {
         viewModelScope.launch {
             val freed = withContext(Dispatchers.IO) {
@@ -173,7 +342,49 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val checkingUpdate by viewModel.checkingUpdate.collectAsStateWithLifecycle()
+    val availableUpdate by viewModel.availableUpdate.collectAsStateWithLifecycle()
     var cacheNotice by remember { mutableStateOf<String?>(null) }
+
+    availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissUpdateDialog() },
+            title = {
+                Text(
+                    text = "发现新版本 ${update.versionTag}",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "当前版本：v$CURRENT_APP_VERSION",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = update.releaseNotes,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.startAcceleratedUpdateDownload(update) },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text("加速下载更新")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
+                    Text("暂不更新")
+                }
+            }
+        )
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -455,88 +666,6 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    val settingsCtx = androidx.compose.ui.platform.LocalContext.current
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("悬浮窗桌面歌词", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = when {
-                                    prefs.desktopLyricsEnabled && prefs.desktopLyricsLocked -> "已开启（当前已锁定防误触）"
-                                    prefs.desktopLyricsEnabled -> "已开启 · 拖动调整位置，轻点展开控制条"
-                                    else -> "Pure MD3 胶囊风格，在桌面与其他应用上方同步显示歌词"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = prefs.desktopLyricsEnabled,
-                            onCheckedChange = { wantEnable ->
-                                if (wantEnable && !android.provider.Settings.canDrawOverlays(settingsCtx)) {
-                                    com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier.post(
-                                        title = "需要悬浮窗权限",
-                                        subtitle = "请在系统设置中允许 CloudMaterial 显示在其他应用上层",
-                                        type = com.cloudmusic.md3.core.designsystem.components.DynamicPillType.ERROR,
-                                        durationMs = 3400L
-                                    )
-                                    val intent = Intent(
-                                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:${settingsCtx.packageName}")
-                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    runCatching { settingsCtx.startActivity(intent) }
-                                } else {
-                                    viewModel.setDesktopLyricsEnabled(wantEnable)
-                                }
-                            }
-                        )
-                    }
-                    if (prefs.desktopLyricsEnabled) {
-                        var sliderOpacity by remember(prefs.desktopLyricsOpacity) {
-                            mutableFloatStateOf(prefs.desktopLyricsOpacity)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("背景不透明度", style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                text = "${(sliderOpacity * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        androidx.compose.material3.Slider(
-                            value = sliderOpacity,
-                            onValueChange = { sliderOpacity = it },
-                            onValueChangeFinished = { viewModel.setDesktopLyricsOpacity(sliderOpacity) },
-                            valueRange = 0f..1f
-                        )
-                    }
-                    if (prefs.desktopLyricsEnabled && prefs.desktopLyricsLocked) {
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.setDesktopLyricsLocked(false)
-                                com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier.post(
-                                    title = "已解锁桌面歌词",
-                                    subtitle = "现在可以重新拖动或操作控制条",
-                                    type = com.cloudmusic.md3.core.designsystem.components.DynamicPillType.SUCCESS,
-                                    durationMs = 2000L
-                                )
-                            },
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text("解锁桌面歌词位置")
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -608,7 +737,7 @@ fun SettingsScreen(
             }
         }
 
-        // 缓存清理、调试日志与关于
+        // 系统、更新与关于（与上方卡片完全统一的 Pure MD3 视觉语言）
         item {
             FrostedCard(
                 modifier = Modifier
@@ -616,25 +745,124 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(22.dp)
             ) {
-                Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    ListItem(
-                        leadingContent = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
-                        headlineContent = { Text("清理图片与临时缓存") },
-                        supportingContent = { Text(cacheNotice ?: "释放磁盘缓存空间，不影响已下载歌曲与登录状态") },
-                        modifier = Modifier.clickable { viewModel.clearCache { cacheNotice = it } }
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("系统与关于", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+
+                    SettingsActionRow(
+                        icon = Icons.Rounded.CleaningServices,
+                        title = "清理图片与临时缓存",
+                        subtitle = cacheNotice ?: "释放磁盘缓存空间，不影响已下载歌曲与登录状态",
+                        onClick = { viewModel.clearCache { cacheNotice = it } }
                     )
-                    ListItem(
-                        leadingContent = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
-                        headlineContent = { Text("开发者调试日志台") },
-                        supportingContent = { Text("实时查看各模块脱敏日志并支持一键导出") },
-                        modifier = Modifier.clickable(onClick = onOpenDevTools)
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                        modifier = Modifier.padding(vertical = 8.dp)
                     )
-                    ListItem(
-                        headlineContent = { Text("关于 CloudMaterial") },
-                        supportingContent = { Text("v0.2 · Pure Material Design 3 (Material You)") }
+                    SettingsActionRow(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = "检查下载更新",
+                        subtitle = if (checkingUpdate) "正在通过加速通道检测最新版本..." else "当前版本 v$CURRENT_APP_VERSION · 支持加速镜像下载",
+                        trailing = if (checkingUpdate) {
+                            {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            }
+                        } else null,
+                        onClick = { viewModel.checkAppUpdate() }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Code,
+                        title = "项目 GitHub 主页",
+                        subtitle = "github.com/zhou1844/CloudMaterial",
+                        onClick = { viewModel.openExternalUrl(GITHUB_REPO_URL) }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    SettingsActionRow(
+                        icon = Icons.Rounded.BugReport,
+                        title = "开发者调试日志台",
+                        subtitle = "实时查看各模块脱敏日志并支持一键导出",
+                        onClick = onOpenDevTools
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Info,
+                        title = "关于 CloudMaterial",
+                        subtitle = "v$CURRENT_APP_VERSION · Pure Material Design 3 (Material You)",
+                        showArrow = false,
+                        onClick = null
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    showArrow: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (trailing != null) {
+            trailing()
+        } else if (showArrow && onClick != null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
