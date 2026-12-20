@@ -205,12 +205,16 @@ class PlayerController @Inject constructor(
     /** 外部点击播放拦截器（一起听进行中时，外部点歌改为加入一起听共同列表而非打断当前播放） */
     var onExternalPlayIntercept: ((Track) -> Boolean)? = null
 
+    /** 非一起听状态下，外部点击歌曲开始播放后回调（用于按设置自动平滑展开全屏播放页） */
+    var onExternalPlayStarted: (() -> Unit)? = null
+
     fun playTracks(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         val target = tracks[safeIndex]
         if (onExternalPlayIntercept?.invoke(target) == true) return
         playTracksDirect(tracks, safeIndex, startPositionMs = 0L, autoPlay = true)
+        onExternalPlayStarted?.invoke()
     }
 
     /** 绕过外部拦截直接播放（供一起听内部切歌与远端同步使用，支持精确起播位置与自动播放控制） */
@@ -269,6 +273,7 @@ class PlayerController @Inject constructor(
             val newQueue = listOf(track) + currentQueue
             playTracksDirect(newQueue, 0)
         }
+        onExternalPlayStarted?.invoke()
     }
 
     fun togglePlayPause() {

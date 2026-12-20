@@ -1,9 +1,19 @@
 package com.cloudmusic.md3.feature.player
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.media.AudioManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +25,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +37,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -57,34 +72,50 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.cloudmusic.md3.core.designsystem.components.DynamicIslandNotifier
+import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.designsystem.components.TrackRowItem
 import com.cloudmusic.md3.core.designsystem.components.VipBadgePill
 import com.cloudmusic.md3.core.model.AudioEffectConfig
@@ -177,7 +208,8 @@ internal fun QualitySelectorSheet(
     }
 }
 
-/** 评论区内容面板（原生 120Hz 丝滑滑动 + 页内展开二级回复 + 跳转主页原位记忆） */
+/** 评论区内容面板（原生 120Hz 丝滑滑动 + 长按复制 + 点击直呼键盘回复 + 页内展开二级回复） */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CommentsSheetContent(
     state: CommentSheetState,
@@ -195,6 +227,31 @@ internal fun CommentsSheetContent(
     onSubmit: (String) -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
+    var focusTick by remember { mutableIntStateOf(0) }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+
+    fun copyCommentText(content: String) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("comment", content))
+        DynamicIslandNotifier.post("已复制评论内容", type = DynamicPillType.SUCCESS, durationMs = 1600L)
+    }
+
+    fun triggerReplyAndShowKeyboard(target: CommentItem, parentId: Long) {
+        onReplyClick(target, parentId)
+        focusTick += 1
+    }
+
+    LaunchedEffect(focusTick) {
+        if (focusTick > 0) {
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = state.savedScrollIndex,
         initialFirstVisibleItemScrollOffset = state.savedScrollOffset
@@ -223,8 +280,10 @@ internal fun CommentsSheetContent(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.88f)
+            .imePadding()
+            .navigationBarsPadding()
             .padding(horizontal = 16.dp)
-            .padding(bottom = 14.dp)
+            .padding(bottom = 10.dp)
     ) {
         Row(
             modifier = Modifier
@@ -300,7 +359,11 @@ internal fun CommentsSheetContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onReplyClick(item, item.commentId) }
+                            .clip(RoundedCornerShape(12.dp))
+                            .combinedClickable(
+                                onClick = { triggerReplyAndShowKeyboard(item, item.commentId) },
+                                onLongClick = { copyCommentText(item.content) }
+                            )
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AsyncImage(
@@ -415,7 +478,11 @@ internal fun CommentsSheetContent(
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable { onReplyClick(reply, item.commentId) }
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .combinedClickable(
+                                                        onClick = { triggerReplyAndShowKeyboard(reply, item.commentId) },
+                                                        onLongClick = { copyCommentText(reply.content) }
+                                                    )
                                             ) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     AsyncImage(
@@ -474,15 +541,34 @@ internal fun CommentsSheetContent(
                                                     }
                                                 }
                                                 Spacer(Modifier.height(4.dp))
-                                                val displayReplyText = if (reply.repliedTo != null && reply.repliedTo!!.userId != item.author.userId) {
-                                                    "回复 @${reply.repliedTo!!.nickname}：${reply.content}"
-                                                } else {
-                                                    reply.content
+                                                val showRepliedTarget = reply.repliedTo != null && (
+                                                    (reply.repliedCommentId != null && reply.repliedCommentId != item.commentId) ||
+                                                        (reply.repliedCommentId == null && reply.repliedTo!!.userId != item.author.userId)
+                                                    )
+                                                val primaryColor = MaterialTheme.colorScheme.primary
+                                                val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                                val bodyColor = MaterialTheme.colorScheme.onSurface
+                                                val annotatedReply = remember(reply.commentId, reply.content, reply.repliedTo, showRepliedTarget, primaryColor, mutedColor, bodyColor) {
+                                                    buildAnnotatedString {
+                                                        if (showRepliedTarget) {
+                                                            withStyle(SpanStyle(color = mutedColor, fontWeight = FontWeight.Bold)) {
+                                                                append("回复 ")
+                                                            }
+                                                            withStyle(SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold)) {
+                                                                append("@${reply.repliedTo!!.nickname}")
+                                                            }
+                                                            withStyle(SpanStyle(color = mutedColor, fontWeight = FontWeight.Bold)) {
+                                                                append("：")
+                                                            }
+                                                        }
+                                                        withStyle(SpanStyle(color = bodyColor)) {
+                                                            append(reply.content)
+                                                        }
+                                                    }
                                                 }
                                                 Text(
-                                                    text = displayReplyText,
+                                                    text = annotatedReply,
                                                     style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     lineHeight = 20.sp,
                                                     modifier = Modifier.padding(start = 34.dp)
                                                 )
@@ -569,43 +655,142 @@ internal fun CommentsSheetContent(
             }
         }
 
-        // 底部评论输入条（回复他人时不额外弹出独立回复栏，直接在输入框内提示并可一键清除）
-        Row(
+        // Pure MD3 底部评论与回复输入区
+        val canSend = draft.isNotBlank() && !state.isPosting
+        fun performSubmit() {
+            if (!canSend) return
+            val text = draft
+            draft = ""
+            keyboardController?.hide()
+            onSubmit(text)
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                placeholder = {
-                    Text(
-                        if (state.replyTarget != null) "回复 @${state.replyTarget.author.nickname}..."
-                        else "听了这么多，可能你有话想说"
-                    )
-                },
-                trailingIcon = if (state.replyTarget != null) {
-                    {
-                        IconButton(onClick = onClearReply, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "取消回复", modifier = Modifier.size(16.dp))
+            AnimatedVisibility(
+                visible = state.replyTarget != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                val target = state.replyTarget
+                if (target != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "回复 @${target.author.nickname}：${target.content}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onClearReply,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "取消回复",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
-                } else null,
-                singleLine = true,
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                enabled = draft.isNotBlank() && !state.isPosting,
-                onClick = {
-                    val text = draft
-                    draft = ""
-                    onSubmit(text)
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "发送评论")
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(26.dp)
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (draft.isEmpty()) {
+                            Text(
+                                text = if (state.replyTarget != null) {
+                                    "回复 @${state.replyTarget.author.nickname}..."
+                                } else {
+                                    "听了这么多，写下此刻的心情..."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { performSubmit() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                        )
+                    }
+                }
+
+                FilledIconButton(
+                    enabled = canSend,
+                    onClick = { performSubmit() },
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    if (state.isPosting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "发送评论",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
         }
     }

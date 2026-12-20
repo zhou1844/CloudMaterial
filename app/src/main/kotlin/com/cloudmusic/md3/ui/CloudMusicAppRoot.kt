@@ -19,10 +19,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,7 @@ import com.cloudmusic.md3.feature.profile.UserDetailScreen
 import com.cloudmusic.md3.feature.recommend.PlaylistDetailScreen
 import com.cloudmusic.md3.feature.recommend.RecommendScreen
 import com.cloudmusic.md3.feature.roam.RoamViewModel
+import com.cloudmusic.md3.feature.search.RecognizeHistoryScreen
 import com.cloudmusic.md3.feature.search.RecognizeScreen
 import com.cloudmusic.md3.feature.search.SearchScreen
 import com.cloudmusic.md3.navigation.TopLevelDestination
@@ -63,13 +66,15 @@ private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_DEVTOOLS = "devtools"
 private const val ROUTE_RECOGNIZE = "recognize"
+private const val ROUTE_RECOGNIZE_HISTORY = "recognize_history"
 
 private fun isZoomRoute(route: String?): Boolean =
     route != null && (route.startsWith("playlist/") || route.startsWith("album/"))
 
 @Composable
 fun CloudMusicAppRoot(
-    playerController: PlayerController
+    playerController: PlayerController,
+    openPlayerOnTrackClick: Boolean = true
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -82,6 +87,21 @@ fun CloudMusicAppRoot(
     val motion = LocalMotionConfig.current
 
     var showFullPlayer by remember { mutableStateOf(false) }
+
+    // 非一起听状态下，点击列表歌曲按设置自动平滑展开全屏播放页（漫游页与已打开播放页时不重复触发）
+    val latestAutoOpen by rememberUpdatedState(openPlayerOnTrackClick)
+    val latestRoute by rememberUpdatedState(currentRoute)
+    val latestShowPlayer by rememberUpdatedState(showFullPlayer)
+    DisposableEffect(playerController) {
+        playerController.onExternalPlayStarted = {
+            if (latestAutoOpen && latestRoute != TopLevelDestination.ROAM.route && !latestShowPlayer) {
+                showFullPlayer = true
+            }
+        }
+        onDispose {
+            playerController.onExternalPlayStarted = null
+        }
+    }
     var returnToPlayerComments by remember { mutableStateOf(false) }
     var returnOriginEntryId by remember { mutableStateOf<String?>(null) }
     var hasVisitedUserDetail by remember { mutableStateOf(false) }
@@ -179,7 +199,18 @@ fun CloudMusicAppRoot(
                 ) {
                     RecognizeScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenPlayer = { showFullPlayer = true }
+                        onOpenHistory = { navController.navigate(ROUTE_RECOGNIZE_HISTORY) }
+                    )
+                }
+                composable(
+                    route = ROUTE_RECOGNIZE_HISTORY,
+                    enterTransition = { motion.detailEnterTransition(preferZoom = false) },
+                    exitTransition = { motion.backgroundExitTransition(preferZoom = false) },
+                    popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = false) },
+                    popExitTransition = { motion.detailPopExitTransition(preferZoom = false) }
+                ) {
+                    RecognizeHistoryScreen(
+                        onBack = { navController.popBackStack() }
                     )
                 }
                 composable(TopLevelDestination.ROAM.route) {
@@ -339,8 +370,12 @@ fun CloudMusicAppRoot(
 
             AnimatedVisibility(
                 visible = showFullPlayer,
-                enter = slideInVertically(motion.sheetSlideSpec) { it } + fadeIn(tween(motion.duration(240))),
-                exit = slideOutVertically(motion.sheetSlideSpec) { it } + fadeOut(tween(motion.duration(200))),
+                enter = slideInVertically(motion.sheetSlideSpec) { it } +
+                    scaleIn(initialScale = 0.96f, animationSpec = motion.gracefulTween(320)) +
+                    fadeIn(tween(motion.duration(240))),
+                exit = slideOutVertically(motion.sheetSlideSpec) { it } +
+                    scaleOut(targetScale = 0.96f, animationSpec = motion.gracefulTween(260)) +
+                    fadeOut(tween(motion.duration(200))),
                 modifier = Modifier.fillMaxSize()
             ) {
                 FullPlayerScreen(

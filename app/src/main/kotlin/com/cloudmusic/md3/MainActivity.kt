@@ -174,7 +174,10 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
-                    CloudMusicAppRoot(playerController = playerController)
+                    CloudMusicAppRoot(
+                        playerController = playerController,
+                        openPlayerOnTrackClick = prefs.openPlayerOnTrackClick
+                    )
 
                     AnimatedVisibility(
                         visible = showSplashOverlay,

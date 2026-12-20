@@ -200,13 +200,15 @@ class DesktopLyricsOverlayManager @Inject constructor(
             visibility = if (locked) View.GONE else View.VISIBLE
         }
 
-        // 2. 主歌词与翻译歌词
+        // 2. 主歌词与翻译歌词（允许自动换行完整展示长句，避免单行截断）
         val mainTv = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            maxLines = 1
+            isSingleLine = false
+            maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(dp(2).toFloat(), 1.06f)
             letterSpacing = 0.01f
         }
 
@@ -214,8 +216,10 @@ class DesktopLyricsOverlayManager @Inject constructor(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            maxLines = 1
+            isSingleLine = false
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(dp(1).toFloat(), 1.05f)
             visibility = View.GONE
             setPadding(0, dp(3), 0, 0)
         }

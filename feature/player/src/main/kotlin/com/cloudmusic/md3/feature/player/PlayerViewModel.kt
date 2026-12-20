@@ -814,9 +814,18 @@ class PlayerViewModel @Inject constructor(
             }.onSuccess { posted ->
                 _commentState.update { state ->
                     if (replyTarget != null && parentId != null) {
-                        // 回复他人直接归入对应父评论的二级回复列表并自动展开，不新增顶层评论
+                        // 回复他人直接归入对应父评论的二级回复列表并自动展开；若回复的是二级评论则补全被回复人信息
+                        val enrichedPosted = posted?.let { p ->
+                            if (p.repliedTo == null && replyTarget.commentId != parentId) {
+                                p.copy(
+                                    repliedTo = replyTarget.author,
+                                    repliedContent = replyTarget.content,
+                                    repliedCommentId = replyTarget.commentId
+                                )
+                            } else p
+                        }
                         val prevInline = state.inlineReplies[parentId] ?: InlineRepliesState()
-                        val newReplyList = if (posted != null) listOf(posted) + prevInline.replies else prevInline.replies
+                        val newReplyList = if (enrichedPosted != null) listOf(enrichedPosted) + prevInline.replies else prevInline.replies
                         val updatedComments = state.comments.map { c ->
                             if (c.commentId == parentId) c.copy(replyCount = c.replyCount + 1) else c
                         }

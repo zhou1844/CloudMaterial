@@ -29,7 +29,8 @@ data class CommentItem(
     val replyCount: Int = 0,
     val ipLocation: String? = null,
     val repliedTo: CommentAuthor? = null,
-    val repliedContent: String? = null
+    val repliedContent: String? = null,
+    val repliedCommentId: Long? = null
 )
 
 @Serializable

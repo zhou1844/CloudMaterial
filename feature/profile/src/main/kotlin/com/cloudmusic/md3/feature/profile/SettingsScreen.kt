@@ -105,6 +105,7 @@ class SettingsViewModel @Inject constructor(
     fun setDownloadQuality(q: AudioQuality) = viewModelScope.launch { prefsRepo.setDownloadQuality(q) }
     fun setAutoDownloadLyrics(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoDownloadLyrics(enabled) }
     fun setAllowMixWithOtherApps(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAllowMixWithOtherApps(enabled) }
+    fun setOpenPlayerOnTrackClick(enabled: Boolean) = viewModelScope.launch { prefsRepo.setOpenPlayerOnTrackClick(enabled) }
     fun setDesktopLyricsEnabled(enabled: Boolean) = viewModelScope.launch {
         prefsRepo.setDesktopLyricsEnabled(enabled)
         if (!enabled) prefsRepo.setDesktopLyricsLocked(false)
@@ -533,6 +534,22 @@ fun SettingsScreen(
                         ) {
                             Text("解锁桌面歌词位置")
                         }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("点击歌曲直接进入播放页", style = MaterialTheme.typography.titleSmall)
+                            Text("非一起听状态下，点击列表歌曲自动平滑展开全屏播放界面", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = prefs.openPlayerOnTrackClick,
+                            onCheckedChange = viewModel::setOpenPlayerOnTrackClick
+                        )
                     }
 
                     Spacer(Modifier.height(10.dp))

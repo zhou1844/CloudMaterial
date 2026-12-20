@@ -152,7 +152,8 @@ class CommentApi(private val client: NcmHttpClient) {
             replyCount = obj.obj("showFloorComment")?.int("replyCount") ?: 0,
             ipLocation = obj.obj("ipLocation")?.str("location")?.takeIf { it.isNotBlank() },
             repliedTo = repliedUser,
-            repliedContent = beReplied?.str("content")
+            repliedContent = beReplied?.str("content"),
+            repliedCommentId = beReplied?.long("beRepliedCommentId")
         )
     }
 }

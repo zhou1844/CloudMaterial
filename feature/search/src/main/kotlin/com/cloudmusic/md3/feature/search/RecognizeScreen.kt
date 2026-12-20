@@ -30,19 +30,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,10 +121,10 @@ class RecognizeViewModel @Inject constructor(
     private var recognizeJob: Job? = null
 
     init {
-        loadHistory()
+        refreshHistory()
     }
 
-    private fun loadHistory() {
+    fun refreshHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             val saved: List<Track> = runCatching {
                 if (!historyFile.exists()) return@runCatching emptyList()
@@ -379,11 +382,11 @@ class RecognizeViewModel @Inject constructor(
     }
 }
 
-/** Pure MD3 独立听歌识曲页面（含麦克风收音、视频识曲、本次多候选结果与持久化历史记录） */
+/** Pure MD3 独立听歌识曲页面（含麦克风收音、视频识曲、本次多候选结果与右上角历史记录入口） */
 @Composable
 fun RecognizeScreen(
     onBack: () -> Unit,
-    onOpenPlayer: () -> Unit = {},
+    onOpenHistory: () -> Unit,
     viewModel: RecognizeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -438,7 +441,7 @@ fun RecognizeScreen(
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 160.dp)
     ) {
-        // 顶栏
+        // 顶栏（右侧为 Pure MD3 无字历史记录图标按钮）
         item {
             Row(
                 modifier = Modifier
@@ -459,6 +462,23 @@ fun RecognizeScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.weight(1f)
                 )
+                FilledTonalIconButton(
+                    onClick = onOpenHistory,
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = "识曲历史记录",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
@@ -473,16 +493,10 @@ fun RecognizeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                        .padding(horizontal = 18.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = "网易云官方声纹引擎 · 多窗口精准匹配",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
                     Box(
                         modifier = Modifier
                             .padding(vertical = 6.dp)
@@ -551,45 +565,55 @@ fun RecognizeScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
                             onClick = { if (isBusy) viewModel.cancelOngoingTask() else triggerMicRecognize() },
                             shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(48.dp)
                         ) {
                             Icon(
                                 imageVector = if (isBusy) Icons.Rounded.Stop else Icons.Rounded.Mic,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isBusy) "停止识曲" else "麦克风识曲")
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isBusy) "停止识曲" else "麦克风识曲",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         OutlinedButton(
                             onClick = { videoPickerLauncher.launch(arrayOf("video/*", "audio/*")) },
                             enabled = !isBusy,
                             shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.VideoLibrary,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text("导入视频识曲")
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "导入视频识曲",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 本次识别结果（全部候选曲目展示，点击播放并进入播放页，返回仍在识曲页）
+        // 本次识别结果（全部候选曲目展示，点击播放后返回仍在识曲页）
         if (state.currentResults.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(8.dp))
@@ -605,23 +629,47 @@ fun RecognizeScreen(
                     isActive = playerState.currentTrack?.id == track.id,
                     onClick = {
                         viewModel.playerController.playTracks(state.currentResults, idx)
-                        onOpenPlayer()
                     }
                 )
             }
         }
+    }
+}
 
-        // 持久化历史识别记录（退出重进绝不清空）
+/** Pure MD3 独立识曲历史记录二级页面（本地持久化保存，返回播放页不丢失） */
+@Composable
+fun RecognizeHistoryScreen(
+    onBack: () -> Unit,
+    viewModel: RecognizeViewModel = hiltViewModel()
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerController.playerState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshHistory()
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(bottom = 160.dp)
+    ) {
         item {
-            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "识曲历史记录",
                         style = MaterialTheme.typography.titleLarge,
@@ -630,15 +678,27 @@ fun RecognizeScreen(
                     )
                     Text(
                         text = "本地持久保存 · 共 ${state.historyTracks.size} 首",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (state.historyTracks.isNotEmpty()) {
-                    TextButton(onClick = { viewModel.clearHistory() }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("清空")
+                    FilledTonalIconButton(
+                        onClick = { viewModel.clearHistory() },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "清空识曲历史",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
@@ -646,12 +706,38 @@ fun RecognizeScreen(
 
         if (state.historyTracks.isEmpty()) {
             item {
-                Text(
-                    text = "暂无历史识曲记录，识别成功的歌曲会自动保存在这里",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                )
+                FrostedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    shape = RoundedCornerShape(24.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = "暂无识曲历史记录",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "听歌识曲或视频识曲成功后，歌曲会自动保存在这里",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
         } else {
             itemsIndexed(state.historyTracks, key = { idx, t -> "hist_${idx}_${t.id}" }) { idx, track ->
@@ -661,7 +747,6 @@ fun RecognizeScreen(
                     isActive = playerState.currentTrack?.id == track.id,
                     onClick = {
                         viewModel.playerController.playTracks(state.historyTracks, idx)
-                        onOpenPlayer()
                     }
                 )
             }

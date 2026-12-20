@@ -54,6 +54,7 @@ data class UserPreferences(
     val desktopLyricsLocked: Boolean = false,
     val desktopLyricsOpacity: Float = 0.90f,
     val allowMixWithOtherApps: Boolean = false,
+    val openPlayerOnTrackClick: Boolean = true,
     val audioEffectConfig: AudioEffectConfig = AudioEffectConfig(),
     val lastLoggedInUserId: Long? = null
 )
@@ -99,6 +100,7 @@ class UserPreferencesRepository @Inject constructor(
             desktopLyricsLocked = prefs[KEY_DESKTOP_LYRICS_LOCKED] ?: false,
             desktopLyricsOpacity = (prefs[KEY_DESKTOP_LYRICS_OPACITY] ?: 0.90f).coerceIn(0f, 1f),
             allowMixWithOtherApps = prefs[KEY_ALLOW_MIX_PLAYBACK] ?: false,
+            openPlayerOnTrackClick = prefs[KEY_OPEN_PLAYER_ON_TRACK_CLICK] ?: true,
             audioEffectConfig = eqConfig,
             lastLoggedInUserId = uid
         )
@@ -172,6 +174,10 @@ class UserPreferencesRepository @Inject constructor(
         context.userPrefsDataStore.edit { it[KEY_ALLOW_MIX_PLAYBACK] = enabled }
     }
 
+    suspend fun setOpenPlayerOnTrackClick(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[KEY_OPEN_PLAYER_ON_TRACK_CLICK] = enabled }
+    }
+
     suspend fun setSplashImagePath(path: String?) {
         context.userPrefsDataStore.edit { prefs ->
             if (path.isNullOrBlank()) prefs.remove(KEY_SPLASH_IMAGE) else prefs[KEY_SPLASH_IMAGE] = path
@@ -206,6 +212,7 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_DESKTOP_LYRICS_LOCKED = booleanPreferencesKey("desktop_lyrics_locked")
         private val KEY_DESKTOP_LYRICS_OPACITY = floatPreferencesKey("desktop_lyrics_opacity")
         private val KEY_ALLOW_MIX_PLAYBACK = booleanPreferencesKey("allow_mix_with_other_apps")
+        private val KEY_OPEN_PLAYER_ON_TRACK_CLICK = booleanPreferencesKey("open_player_on_track_click")
         private val KEY_AUDIO_EFFECT = stringPreferencesKey("audio_effect_config")
         private val KEY_LAST_UID = stringPreferencesKey("last_logged_in_uid")
     }
