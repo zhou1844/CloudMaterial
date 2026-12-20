@@ -1,5 +1,6 @@
 package com.cloudmusic.md3.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -23,11 +24,14 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +65,7 @@ import com.cloudmusic.md3.core.designsystem.components.TrackCoverOriginRegistry
 import com.cloudmusic.md3.core.designsystem.motion.LocalMotionConfig
 import com.cloudmusic.md3.feature.devtools.DevToolsScreen
 import com.cloudmusic.md3.feature.discover.DiscoverScreen
+import com.cloudmusic.md3.feature.player.CommentsSheetContent
 import com.cloudmusic.md3.feature.player.FullPlayerScreen
 import com.cloudmusic.md3.feature.player.PlayerViewModel
 import com.cloudmusic.md3.feature.profile.AccountManagerScreen
@@ -116,6 +121,7 @@ fun CloudMusicAppRoot(
     val motion = LocalMotionConfig.current
 
     var showFullPlayer by remember { mutableStateOf(false) }
+    var showMessageCommentsSheet by remember { mutableStateOf(false) }
     var snapFullPlayerInstantly by remember { mutableStateOf(false) }
     var resetToCoverTick by remember { mutableIntStateOf(0) }
     var playerLaunchOriginRect by remember { mutableStateOf<Rect?>(null) }
@@ -470,7 +476,15 @@ fun CloudMusicAppRoot(
                 ) {
                     MessagesScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenUserProfile = ::openUser
+                        onOpenUserProfile = ::openUser,
+                        onOpenSongComments = { songId, targetCommentId, parentCommentId ->
+                            sharedPlayerViewModel.loadCommentsForTrack(
+                                trackId = songId,
+                                targetCommentId = targetCommentId,
+                                parentCommentId = parentCommentId
+                            )
+                            showMessageCommentsSheet = true
+                        }
                     )
                 }
 
@@ -620,6 +634,84 @@ fun CloudMusicAppRoot(
                     freezeHighFreqTicks = playerTransition.isRunning,
                     viewModel = sharedPlayerViewModel
                 )
+            }
+
+            // 消息中心直达的原版评论区浮层（与播放页共用完全一致的 CommentsSheetContent，不切歌）
+            val msgCommentState by sharedPlayerViewModel.commentState.collectAsStateWithLifecycle()
+            BackHandler(enabled = showMessageCommentsSheet && currentRoute == ROUTE_MESSAGES) {
+                showMessageCommentsSheet = false
+                sharedPlayerViewModel.clearCommentTrackOverride()
+            }
+            AnimatedVisibility(
+                visible = showMessageCommentsSheet && currentRoute == ROUTE_MESSAGES,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                showMessageCommentsSheet = false
+                                sharedPlayerViewModel.clearCommentTrackOverride()
+                            }
+                        )
+                )
+            }
+            AnimatedVisibility(
+                visible = showMessageCommentsSheet && currentRoute == ROUTE_MESSAGES,
+                enter = slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    initialOffsetY = { it }
+                ),
+                exit = slideOutVertically(
+                    animationSpec = tween(180),
+                    targetOffsetY = { it }
+                ),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                    ) {
+                        CommentsSheetContent(
+                            state = msgCommentState,
+                            onClose = {
+                                showMessageCommentsSheet = false
+                                sharedPlayerViewModel.clearCommentTrackOverride()
+                            },
+                            onSortChange = { sharedPlayerViewModel.loadComments(it) },
+                            onLoadMore = { sharedPlayerViewModel.loadMoreComments() },
+                            onLikeComment = { sharedPlayerViewModel.toggleCommentLike(it) },
+                            onReplyClick = { target, parentId -> sharedPlayerViewModel.setReplyTarget(target, parentId) },
+                            onClearReply = { sharedPlayerViewModel.setReplyTarget(null, null) },
+                            onToggleInlineReplies = { sharedPlayerViewModel.toggleInlineReplies(it) },
+                            onLoadMoreInlineReplies = { sharedPlayerViewModel.loadMoreInlineReplies(it) },
+                            onLikeInlineReply = { parentId, reply -> sharedPlayerViewModel.toggleInlineReplyLike(parentId, reply) },
+                            onSaveScrollPosition = { idx, offset -> sharedPlayerViewModel.saveCommentsScrollPosition(idx, offset) },
+                            onOpenAuthorProfile = { uid -> openUser(uid) },
+                            onSubmit = { sharedPlayerViewModel.submitComment(it) }
+                        )
+                    }
+                }
             }
 
             // 全局顶部灵动岛提示浮层

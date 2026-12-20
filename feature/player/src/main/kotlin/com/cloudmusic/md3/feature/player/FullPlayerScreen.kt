@@ -665,6 +665,7 @@ fun FullPlayerScreen(
                         )
                     }
                     IconButton(onClick = {
+                        viewModel.clearCommentTrackOverride()
                         viewModel.loadComments()
                         showCommentsSheet = true
                     }) {

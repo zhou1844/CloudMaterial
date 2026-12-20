@@ -59,6 +59,8 @@ data class CommentSheetState(
     val cursor: String? = null,
     val hasMore: Boolean = true,
     val comments: List<CommentItem> = emptyList(),
+    val locatedParentCommentId: Long = 0L,
+    val locatedTargetCommentId: Long = 0L,
     val inlineReplies: Map<Long, InlineRepliesState> = emptyMap(),
     val replyTarget: CommentItem? = null,
     val replyParentCommentId: Long? = null,
@@ -515,8 +517,24 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun loadComments(sortType: CommentSortType = _commentState.value.sortType) {
-        val track = playerState.value.currentTrack ?: return
+    private var overrideCommentTrackId: Long? = null
+
+    private fun activeCommentTrackId(): Long? = overrideCommentTrackId ?: playerState.value.currentTrack?.id
+
+    fun clearCommentTrackOverride() {
+        overrideCommentTrackId = null
+    }
+
+    /** 加载指定歌曲评论区并精准定位到目标评论（若是回复则自动定位到上一级并展开子评论），不切歌 */
+    fun loadCommentsForTrack(
+        trackId: Long,
+        targetCommentId: Long = 0L,
+        parentCommentId: Long = 0L,
+        sortType: CommentSortType = CommentSortType.HOT
+    ) {
+        if (trackId <= 0L) return
+        overrideCommentTrackId = trackId
+        val anchorParentId = if (parentCommentId > 0L) parentCommentId else targetCommentId
         viewModelScope.launch {
             _commentState.update {
                 it.copy(
@@ -527,6 +545,122 @@ class PlayerViewModel @Inject constructor(
                     cursor = null,
                     hasMore = true,
                     comments = emptyList(),
+                    locatedParentCommentId = anchorParentId,
+                    locatedTargetCommentId = targetCommentId,
+                    inlineReplies = emptyMap(),
+                    replyTarget = null,
+                    replyParentCommentId = null,
+                    savedScrollIndex = 0,
+                    savedScrollOffset = 0,
+                    errorMessage = null
+                )
+            }
+
+            var locatedOwner: CommentItem? = null
+            var locatedInline: InlineRepliesState? = null
+            if (anchorParentId > 0L) {
+                val floorPage = runCatching {
+                    ncmClient.comment.fetchCommentFloor(trackId, anchorParentId, time = -1L, limit = 30)
+                }.getOrNull()
+                val owner = floorPage?.ownerComment
+                if (owner != null) {
+                    var mergedReplies = floorPage.replies
+                    var nextTime = floorPage.nextTime
+                    var hasMoreReplies = floorPage.hasMore
+                    if (targetCommentId > 0L &&
+                        targetCommentId != owner.commentId &&
+                        mergedReplies.none { it.commentId == targetCommentId } &&
+                        hasMoreReplies &&
+                        nextTime > 0L
+                    ) {
+                        val page2 = runCatching {
+                            ncmClient.comment.fetchCommentFloor(trackId, anchorParentId, time = nextTime, limit = 30)
+                        }.getOrNull()
+                        if (page2 != null && page2.replies.isNotEmpty()) {
+                            val seen = mergedReplies.map { it.commentId }.toHashSet()
+                            mergedReplies = mergedReplies + page2.replies.filter { seen.add(it.commentId) }
+                            nextTime = page2.nextTime
+                            hasMoreReplies = page2.hasMore
+                        }
+                    }
+                    val totalReplies = maxOf(owner.replyCount, floorPage.totalCount, mergedReplies.size)
+                    locatedOwner = owner.copy(replyCount = totalReplies)
+                    if (mergedReplies.isNotEmpty()) {
+                        locatedInline = InlineRepliesState(
+                            isExpanded = true,
+                            isLoading = false,
+                            hasMore = hasMoreReplies && mergedReplies.isNotEmpty(),
+                            nextTime = nextTime,
+                            replies = mergedReplies
+                        )
+                    }
+                } else if (targetCommentId > 0L && targetCommentId != anchorParentId) {
+                    val fbPage = runCatching {
+                        ncmClient.comment.fetchCommentFloor(trackId, targetCommentId, time = -1L, limit = 20)
+                    }.getOrNull()
+                    val fbOwner = fbPage?.ownerComment
+                    if (fbOwner != null) {
+                        val totalReplies = maxOf(fbOwner.replyCount, fbPage.totalCount, fbPage.replies.size)
+                        locatedOwner = fbOwner.copy(replyCount = totalReplies)
+                        if (fbPage.replies.isNotEmpty()) {
+                            locatedInline = InlineRepliesState(
+                                isExpanded = true,
+                                isLoading = false,
+                                hasMore = fbPage.hasMore && fbPage.replies.isNotEmpty(),
+                                nextTime = fbPage.nextTime,
+                                replies = fbPage.replies
+                            )
+                        }
+                    }
+                }
+            }
+
+            runCatching {
+                ncmClient.comment.fetchSongComments(trackId, sortType = sortType, pageNo = 1, pageSize = 25)
+            }.onSuccess { page ->
+                _commentState.update { state ->
+                    val mergedList = if (locatedOwner != null) {
+                        listOf(locatedOwner) + page.comments.filterNot { it.commentId == locatedOwner.commentId }
+                    } else {
+                        page.comments
+                    }
+                    val nextInline = if (locatedOwner != null && locatedInline != null) {
+                        mapOf(locatedOwner.commentId to locatedInline)
+                    } else {
+                        emptyMap()
+                    }
+                    state.copy(
+                        isLoading = false,
+                        totalCount = page.totalCount.coerceAtLeast(mergedList.size),
+                        pageNo = 1,
+                        cursor = page.cursor,
+                        hasMore = page.hasMore && page.comments.isNotEmpty(),
+                        comments = mergedList,
+                        locatedParentCommentId = locatedOwner?.commentId ?: state.locatedParentCommentId,
+                        inlineReplies = nextInline
+                    )
+                }
+            }.onFailure { err ->
+                log.e("Load comments for track=$trackId failed", err)
+                _commentState.update { it.copy(isLoading = false, errorMessage = err.message ?: "评论加载失败") }
+            }
+        }
+    }
+
+    fun loadComments(sortType: CommentSortType = _commentState.value.sortType) {
+        val trackId = activeCommentTrackId() ?: return
+        viewModelScope.launch {
+            _commentState.update {
+                it.copy(
+                    isLoading = true,
+                    isLoadingMore = false,
+                    sortType = sortType,
+                    pageNo = 1,
+                    cursor = null,
+                    hasMore = true,
+                    comments = emptyList(),
+                    locatedParentCommentId = 0L,
+                    locatedTargetCommentId = 0L,
                     inlineReplies = emptyMap(),
                     savedScrollIndex = 0,
                     savedScrollOffset = 0,
@@ -534,7 +668,7 @@ class PlayerViewModel @Inject constructor(
                 )
             }
             runCatching {
-                ncmClient.comment.fetchSongComments(track.id, sortType = sortType, pageNo = 1, pageSize = 25)
+                ncmClient.comment.fetchSongComments(trackId, sortType = sortType, pageNo = 1, pageSize = 25)
             }.onSuccess { page ->
                 _commentState.update {
                     it.copy(
@@ -555,7 +689,7 @@ class PlayerViewModel @Inject constructor(
 
     /** 评论触底游标分页加载 */
     fun loadMoreComments() {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         val cur = _commentState.value
         if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return
 
@@ -564,7 +698,7 @@ class PlayerViewModel @Inject constructor(
             _commentState.update { it.copy(isLoadingMore = true) }
             runCatching {
                 ncmClient.comment.fetchSongComments(
-                    trackId = track.id,
+                    trackId = trackId,
                     sortType = cur.sortType,
                     pageNo = nextPage,
                     pageSize = 25,
@@ -590,11 +724,11 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun openFloorReplies(parent: CommentItem) {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         _floorState.value = FloorRepliesState(parentComment = parent, isLoading = true, totalCount = parent.replyCount)
         viewModelScope.launch {
             runCatching {
-                ncmClient.comment.fetchCommentFloor(track.id, parent.commentId, time = -1L, limit = 25)
+                ncmClient.comment.fetchCommentFloor(trackId, parent.commentId, time = -1L, limit = 25)
             }.onSuccess { page ->
                 _floorState.update {
                     it.copy(
@@ -641,10 +775,10 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun toggleFloorReplyLike(item: CommentItem) {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         val targetLike = !item.liked
         viewModelScope.launch {
-            runCatching { ncmClient.comment.setCommentLiked(track.id, item.commentId, targetLike) }
+            runCatching { ncmClient.comment.setCommentLiked(trackId, item.commentId, targetLike) }
                 .onSuccess {
                     _floorState.update { state ->
                         state.copy(
@@ -673,7 +807,7 @@ class PlayerViewModel @Inject constructor(
 
     /** 在当前评论页直接展开 / 收起二级回复 */
     fun toggleInlineReplies(parent: CommentItem) {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         val existing = _commentState.value.inlineReplies[parent.commentId]
         if (existing != null && existing.isExpanded) {
             _commentState.update { state ->
@@ -697,7 +831,7 @@ class PlayerViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching {
-                ncmClient.comment.fetchCommentFloor(track.id, parent.commentId, time = -1L, limit = 20)
+                ncmClient.comment.fetchCommentFloor(trackId, parent.commentId, time = -1L, limit = 20)
             }.onSuccess { page ->
                 _commentState.update { state ->
                     val prev = state.inlineReplies[parent.commentId]?.replies.orEmpty()
@@ -731,7 +865,7 @@ class PlayerViewModel @Inject constructor(
 
     /** 加载更多页内二级回复 */
     fun loadMoreInlineReplies(parentCommentId: Long) {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         val cur = _commentState.value.inlineReplies[parentCommentId] ?: return
         if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return
 
@@ -740,7 +874,7 @@ class PlayerViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching {
-                ncmClient.comment.fetchCommentFloor(track.id, parentCommentId, time = cur.nextTime, limit = 20)
+                ncmClient.comment.fetchCommentFloor(trackId, parentCommentId, time = cur.nextTime, limit = 20)
             }.onSuccess { page ->
                 _commentState.update { state ->
                     val prev = state.inlineReplies[parentCommentId] ?: return@update state
@@ -768,10 +902,10 @@ class PlayerViewModel @Inject constructor(
 
     /** 点赞页内展开的二级回复 */
     fun toggleInlineReplyLike(parentCommentId: Long, item: CommentItem) {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         val targetLike = !item.liked
         viewModelScope.launch {
-            runCatching { ncmClient.comment.setCommentLiked(track.id, item.commentId, targetLike) }
+            runCatching { ncmClient.comment.setCommentLiked(trackId, item.commentId, targetLike) }
                 .onSuccess {
                     _commentState.update { state ->
                         val prev = state.inlineReplies[parentCommentId] ?: return@update state
@@ -794,7 +928,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun submitComment(text: String) {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         if (!ncmClient.isLoggedIn) {
@@ -807,9 +941,9 @@ class PlayerViewModel @Inject constructor(
             _commentState.update { it.copy(isPosting = true) }
             runCatching {
                 if (replyTarget != null) {
-                    ncmClient.comment.replySongComment(track.id, replyTarget.commentId, trimmed)
+                    ncmClient.comment.replySongComment(trackId, replyTarget.commentId, trimmed)
                 } else {
-                    ncmClient.comment.postSongComment(track.id, trimmed)
+                    ncmClient.comment.postSongComment(trackId, trimmed)
                 }
             }.onSuccess { posted ->
                 _commentState.update { state ->
@@ -864,10 +998,10 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun toggleCommentLike(item: CommentItem) {
-        val track = playerState.value.currentTrack ?: return
+        val trackId = activeCommentTrackId() ?: return
         val targetLike = !item.liked
         viewModelScope.launch {
-            runCatching { ncmClient.comment.setCommentLiked(track.id, item.commentId, targetLike) }
+            runCatching { ncmClient.comment.setCommentLiked(trackId, item.commentId, targetLike) }
                 .onSuccess {
                     _commentState.update { state ->
                         state.copy(

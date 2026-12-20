@@ -211,7 +211,7 @@ internal fun QualitySelectorSheet(
 /** 评论区内容面板（原生 120Hz 丝滑滑动 + 长按复制 + 点击直呼键盘回复 + 页内展开二级回复） */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun CommentsSheetContent(
+fun CommentsSheetContent(
     state: CommentSheetState,
     onClose: () -> Unit,
     onSortChange: (CommentSortType) -> Unit,
@@ -355,11 +355,19 @@ internal fun CommentsSheetContent(
                 ) { item ->
                     val inlineState = state.inlineReplies[item.commentId]
                     val isExpanded = inlineState?.isExpanded == true
+                    val isLocatedParent = state.locatedParentCommentId > 0L && item.commentId == state.locatedParentCommentId
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .then(
+                                if (isLocatedParent) {
+                                    Modifier
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                } else Modifier
+                            )
                             .combinedClickable(
                                 onClick = { triggerReplyAndShowKeyboard(item, item.commentId) },
                                 onLongClick = { copyCommentText(item.content) }
@@ -475,10 +483,19 @@ internal fun CommentsSheetContent(
                                         }
                                     } else {
                                         inlineState?.replies.orEmpty().forEach { reply ->
+                                            val isLocatedReply = state.locatedTargetCommentId > 0L &&
+                                                reply.commentId == state.locatedTargetCommentId
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(10.dp))
+                                                    .then(
+                                                        if (isLocatedReply) {
+                                                            Modifier
+                                                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                        } else Modifier
+                                                    )
                                                     .combinedClickable(
                                                         onClick = { triggerReplyAndShowKeyboard(reply, item.commentId) },
                                                         onLongClick = { copyCommentText(reply.content) }
