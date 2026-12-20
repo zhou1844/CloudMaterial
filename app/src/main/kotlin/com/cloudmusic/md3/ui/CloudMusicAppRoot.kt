@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,9 +40,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -102,10 +110,13 @@ fun CloudMusicAppRoot(
     var showFullPlayer by remember { mutableStateOf(false) }
     var resetToCoverTick by remember { mutableIntStateOf(0) }
     var playerLaunchOriginRect by remember { mutableStateOf<Rect?>(null) }
+    var heroCoverUrl by remember { mutableStateOf<String?>(null) }
+    var heroTrackId by remember { mutableStateOf(0L) }
+    var isPlayerInLyricsMode by remember { mutableStateOf(false) }
     // 预热 PlayerViewModel，避免首次点击歌曲展开播放页时在动画首帧冷初始化 Hilt 与 Flow
     val sharedPlayerViewModel: PlayerViewModel = hiltViewModel()
 
-    // 非一起听状态下，点击列表歌曲按设置从封面位置平滑展开全屏播放页
+    // 非一起听状态下，点击列表歌曲按设置触发封面飞行 + 播放页展开动效
     val latestAutoOpen by rememberUpdatedState(openPlayerOnTrackClick)
     val latestRoute by rememberUpdatedState(currentRoute)
     val latestShowPlayer by rememberUpdatedState(showFullPlayer)
@@ -113,6 +124,9 @@ fun CloudMusicAppRoot(
         playerController.onExternalPlayStarted = {
             if (latestAutoOpen && latestRoute != TopLevelDestination.ROAM.route && !latestShowPlayer) {
                 playerLaunchOriginRect = TrackCoverOriginRegistry.lastClickedCoverRect
+                heroCoverUrl = TrackCoverOriginRegistry.lastClickedCoverUrl
+                heroTrackId = TrackCoverOriginRegistry.lastClickedTrackId
+                isPlayerInLyricsMode = false
                 resetToCoverTick += 1
                 showFullPlayer = true
             }
@@ -443,55 +457,54 @@ fun CloudMusicAppRoot(
             }
 
             // 封面锚点展开时的柔和暗角遮罩，退出时优先淡出照亮底层列表
-            if (playerLaunchOriginRect != null && isPlayerOverlayActive) {
+            val useHeroCoverFlight = playerLaunchOriginRect != null && !isPlayerInLyricsMode
+            val isHeroFlying = useHeroCoverFlight && playerTransition.isRunning
+
+            if (useHeroCoverFlight && isPlayerOverlayActive) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             val p = expandProgress.coerceIn(0f, 1f)
-                            alpha = p * p * 0.42f
+                            alpha = p * p * 0.45f
                         }
                         .background(Color.Black)
                 )
             }
 
-            // 预热常驻全屏播放层：封面锚点物理弹簧弧线进出 + 底部歌栏平滑弹簧滑入
-            val morphShape = remember { RoundedCornerShape(32.dp) }
+            // 预热常驻全屏播放层：非封面组件从外部列表区域温和展开与溶现，封面由独立飞行层精准落位
+            val contentMorphShape = remember { RoundedCornerShape(28.dp) }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
                         val origin = playerLaunchOriginRect
-                        if (origin != null && size.width > 0f && size.height > 0f) {
+                        if (useHeroCoverFlight && origin != null && size.width > 0f && size.height > 0f) {
                             val p = expandProgress.coerceIn(0f, 1f)
                             val isExpanding = showFullPlayer
-                            // 展开时横向略领先，收起时纵向略领先，形成自然有机弧线而非直线往返
-                            val txP = if (isExpanding) (p * 1.15f).coerceIn(0f, 1f) else (p * p * 0.35f + p * 0.65f)
-                            val tyP = if (isExpanding) p else (p * 1.12f).coerceIn(0f, 1f)
-                            val curScale = lerp(0.24f, 1f, p)
-                            val originCenterX = (origin.left + origin.right) * 0.5f
+                            // 非封面区域从点击行纵坐标附近轻微浮起并优雅展开（0.90 -> 1.0），避免整页挤进小缩略图
                             val originCenterY = (origin.top + origin.bottom) * 0.5f
+                            val rowShiftY = ((originCenterY - size.height * 0.5f) * 0.22f)
+                                .coerceIn(-120.dp.toPx(), 120.dp.toPx())
+                            val curScale = lerp(0.90f, 1f, p)
                             scaleX = curScale
                             scaleY = curScale
-                            translationX = lerp(originCenterX - size.width * 0.5f, 0f, txP)
-                            translationY = lerp(originCenterY - size.height * 0.5f, 0f, tyP)
-                            // 非对称透明度曲线：展开快速凝实，收起中后段柔滑融入缩略图避免末尾骤闪
+                            translationX = 0f
+                            translationY = lerp(rowShiftY, 0f, p)
                             val alphaT = if (isExpanding) {
-                                (p / 0.25f).coerceIn(0f, 1f)
+                                ((p - 0.06f) / 0.52f).coerceIn(0f, 1f)
                             } else {
-                                ((p - 0.08f) / 0.50f).coerceIn(0f, 1f)
+                                ((p - 0.18f) / 0.52f).coerceIn(0f, 1f)
                             }
                             alpha = alphaT * alphaT * (3f - 2f * alphaT)
-                            shadowElevation = lerp(26.dp.toPx(), 0f, p)
-                            shape = morphShape
-                            clip = p < 0.96f
+                            shape = contentMorphShape
+                            clip = p < 0.97f
                         } else {
                             translationX = 0f
                             translationY = size.height * slideFraction
                             scaleX = playerScale
                             scaleY = playerScale
                             alpha = playerAlpha
-                            shadowElevation = 0f
                             clip = false
                         }
                         compositingStrategy = if (playerTransition.isRunning) {
@@ -502,7 +515,12 @@ fun CloudMusicAppRoot(
                     }
             ) {
                 FullPlayerScreen(
-                    onDismiss = { showFullPlayer = false },
+                    onDismiss = {
+                        if (isPlayerInLyricsMode) {
+                            playerLaunchOriginRect = null
+                        }
+                        showFullPlayer = false
+                    },
                     onOpenArtist = ::openArtist,
                     onOpenAlbum = ::openAlbum,
                     onOpenUserProfile = ::openUser,
@@ -510,6 +528,7 @@ fun CloudMusicAppRoot(
                         returnOriginEntryId = backStackEntry?.id
                         hasVisitedUserDetail = false
                         returnToPlayerComments = true
+                        playerLaunchOriginRect = null
                         showFullPlayer = false
                         openUser(uid)
                     },
@@ -519,8 +538,86 @@ fun CloudMusicAppRoot(
                     isVisible = showFullPlayer,
                     isActiveOverlay = isPlayerOverlayActive,
                     freezeHighFreqTicks = playerTransition.isRunning,
+                    hideMainCoverForHero = isHeroFlying,
+                    onLyricsModeChanged = { inLyrics -> isPlayerInLyricsMode = inLyrics },
                     viewModel = sharedPlayerViewModel
                 )
+            }
+
+            // 独立共享封面飞行层：外部 48dp 预览图沿物理弹簧弧线直接飞抵并无缝衔接播放页大封面
+            if (isHeroFlying && playerLaunchOriginRect != null) {
+                val origin = playerLaunchOriginRect!!
+                val heroCtx = LocalContext.current
+                val density = LocalDensity.current
+                val currentTrack = sharedPlayerViewModel.playerState.value.currentTrack
+                val displayCoverUrl = currentTrack?.coverUrl ?: heroCoverUrl
+                val displayTrackId = currentTrack?.id ?: heroTrackId
+                val targetRect = TrackCoverOriginRegistry.playerCoverTargetRect
+                val heroImageRequest = remember(displayTrackId, displayCoverUrl) {
+                    val url = sizedNcmImageUrl(displayCoverUrl, 720) ?: displayCoverUrl
+                    val key = "player_cover_${displayTrackId}_hd"
+                    ImageRequest.Builder(heroCtx)
+                        .data(url)
+                        .memoryCacheKey(key)
+                        .placeholderMemoryCacheKey(key)
+                        .crossfade(false)
+                        .build()
+                }
+                val baseCoverSizeDp = remember(targetRect, density) {
+                    if (targetRect != null && targetRect.width > 0f) {
+                        with(density) { targetRect.width.toDp() }
+                    } else {
+                        310.dp
+                    }
+                }
+                val heroClipShape = remember { RoundedCornerShape(28.dp) }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AsyncImage(
+                        model = heroImageRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(baseCoverSizeDp)
+                            .graphicsLayer {
+                                val p = expandProgress.coerceIn(0f, 1f)
+                                val isExpanding = showFullPlayer
+                                val screenW = heroCtx.resources.displayMetrics.widthPixels.toFloat()
+                                val screenH = heroCtx.resources.displayMetrics.heightPixels.toFloat()
+                                val dstRect = targetRect ?: run {
+                                    val side = (screenW - 44.dp.toPx()) * 0.84f
+                                    val l = (screenW - side) * 0.5f
+                                    val t = screenH * 0.165f
+                                    Rect(l, t, l + side, t + side)
+                                }
+                                val dstCenterX = (dstRect.left + dstRect.right) * 0.5f
+                                val dstCenterY = (dstRect.top + dstRect.bottom) * 0.5f
+                                val srcCenterX = (origin.left + origin.right) * 0.5f
+                                val srcCenterY = (origin.top + origin.bottom) * 0.5f
+                                val startScale = (origin.width / size.width.coerceAtLeast(1f)).coerceIn(0.10f, 0.45f)
+                                val endScale = (dstRect.width / size.width.coerceAtLeast(1f)).coerceIn(0.8f, 1.25f)
+
+                                val curScale = lerp(startScale, endScale, p)
+                                // 柔和弧线：展开时横向微超前，收起时纵向微超前
+                                val txP = if (isExpanding) (p * 1.12f).coerceIn(0f, 1f) else (p * p * 0.30f + p * 0.70f)
+                                val tyP = if (isExpanding) p else (p * 1.10f).coerceIn(0f, 1f)
+                                val curCenterX = lerp(srcCenterX, dstCenterX, txP)
+                                val curCenterY = lerp(srcCenterY, dstCenterY, tyP)
+
+                                scaleX = curScale
+                                scaleY = curScale
+                                translationX = curCenterX - size.width * 0.5f
+                                translationY = curCenterY - size.height * 0.5f
+                                // 飞行中段轻盈浮起投影，落位时自然贴合
+                                val liftArc = kotlin.math.sin(p * kotlin.math.PI).toFloat().coerceIn(0f, 1f)
+                                shadowElevation = (4.dp.toPx() + 24.dp.toPx() * liftArc)
+                                shape = heroClipShape
+                                clip = true
+                                alpha = if (isExpanding) 1f else (p * 6f).coerceIn(0f, 1f)
+                            }
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    )
+                }
             }
 
             // 全局顶部灵动岛提示浮层
