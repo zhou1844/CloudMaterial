@@ -1,6 +1,8 @@
 package com.cloudmusic.md3.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -40,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -141,8 +144,9 @@ fun CloudMusicAppRoot(
         if (returnToPlayerComments) {
             if (currentRoute == ROUTE_USER_DETAIL) {
                 hasVisitedUserDetail = true
-                // 等他人主页已完全就位后再瞬时隐藏播放层，彻底消除中途闪现底层歌单页
+                // 等他人主页首帧不透明背景完成上屏后再瞬时隐藏播放层，彻底杜绝闪现底层歌单页
                 if (showFullPlayer) {
+                    withFrameNanos { }
                     snapFullPlayerInstantly = true
                     showFullPlayer = false
                 }
@@ -244,7 +248,9 @@ fun CloudMusicAppRoot(
                         scaleIn(initialScale = 0.96f, animationSpec = motion.gracefulTween(300))
                 },
                 exitTransition = {
-                    if (isZoomRoute(targetState.destination.route)) {
+                    if (returnToPlayerComments && targetState.destination.route == ROUTE_USER_DETAIL) {
+                        ExitTransition.None
+                    } else if (isZoomRoute(targetState.destination.route)) {
                         motion.backgroundExitTransition(preferZoom = true)
                     } else {
                         fadeOut(tween(motion.duration(200))) +
@@ -352,7 +358,13 @@ fun CloudMusicAppRoot(
                     route = ROUTE_PLAYLIST_DETAIL,
                     arguments = listOf(navArgument("playlistId") { type = NavType.LongType }),
                     enterTransition = { motion.detailEnterTransition(preferZoom = true) },
-                    exitTransition = { motion.backgroundExitTransition(preferZoom = false) },
+                    exitTransition = {
+                        if (returnToPlayerComments && targetState.destination.route == ROUTE_USER_DETAIL) {
+                            ExitTransition.None
+                        } else {
+                            motion.backgroundExitTransition(preferZoom = false)
+                        }
+                    },
                     popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = false) },
                     popExitTransition = { motion.detailPopExitTransition(preferZoom = true) }
                 ) { entry ->
@@ -396,13 +408,13 @@ fun CloudMusicAppRoot(
                     route = ROUTE_USER_DETAIL,
                     arguments = listOf(navArgument("userId") { type = NavType.LongType }),
                     enterTransition = {
-                        if (returnToPlayerComments) fadeIn(tween(180))
+                        if (returnToPlayerComments) EnterTransition.None
                         else motion.detailEnterTransition(preferZoom = false)
                     },
                     exitTransition = { motion.backgroundExitTransition(preferZoom = true) },
                     popEnterTransition = { motion.backgroundPopEnterTransition(preferZoom = true) },
                     popExitTransition = {
-                        if (returnToPlayerComments) fadeOut(tween(140))
+                        if (returnToPlayerComments) ExitTransition.None
                         else motion.detailPopExitTransition(preferZoom = false)
                     }
                 ) { entry ->

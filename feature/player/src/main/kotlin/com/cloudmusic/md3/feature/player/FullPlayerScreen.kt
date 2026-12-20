@@ -28,6 +28,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -48,6 +50,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -124,6 +127,9 @@ import com.cloudmusic.md3.core.model.ChorusSegment
 import com.cloudmusic.md3.core.model.LyricDocument
 import com.cloudmusic.md3.core.model.LyricLine
 import com.cloudmusic.md3.core.model.PlayMode
+import com.cloudmusic.md3.core.model.PlaybackSource
+import com.cloudmusic.md3.core.model.SongListenersInfo
+import com.cloudmusic.md3.core.model.Track
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -169,6 +175,9 @@ fun FullPlayerScreen(
     val sleepTimerRemainingMs by viewModel.sleepTimerRemainingMs.collectAsStateWithLifecycle()
     val sleepTimerStopAfterTrack by viewModel.sleepTimerStopAfterTrack.collectAsStateWithLifecycle()
     val userPrefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val currentUserAvatarUrl by viewModel.currentUserAvatarUrl.collectAsStateWithLifecycle()
+    val songListeners by viewModel.songListeners.collectAsStateWithLifecycle()
+    val isLoadingListeners by viewModel.isLoadingListeners.collectAsStateWithLifecycle()
 
     val palette = LocalAlbumPalette.current
     val haptic = LocalHapticFeedback.current
@@ -185,10 +194,12 @@ fun FullPlayerScreen(
     var showQualitySheet by remember { mutableStateOf(false) }
     var showDownloadQualitySheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
+    var showListenersRadar by remember { mutableStateOf(false) }
     var showSecondaryMenuSheet by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = isVisible && !isRoamMode && !showCommentsSheet, onBack = onDismiss)
+    BackHandler(enabled = isVisible && !isRoamMode && !showCommentsSheet && !showListenersRadar, onBack = onDismiss)
     BackHandler(enabled = isVisible && showCommentsSheet) { showCommentsSheet = false }
+    BackHandler(enabled = isVisible && showListenersRadar) { showListenersRadar = false }
 
     LaunchedEffect(initialOpenComments) {
         if (initialOpenComments) {
@@ -209,6 +220,19 @@ fun FullPlayerScreen(
 
     val track = playerState.currentTrack
     val isLiked = track != null && (likedIds.contains(track.id) || track.isLiked)
+    val showOnlineListenersFeature = track != null &&
+        track.id > 0L &&
+        playerState.playbackSource == PlaybackSource.ONLINE
+
+    // 仅在线曲库歌曲拉取当前在听人数与听众雷达（云盘与本地下载不启用）
+    LaunchedEffect(track?.id, playerState.playbackSource, isVisible) {
+        if (isVisible && track != null && showOnlineListenersFeature) {
+            viewModel.loadSongListeners(track.id, playerState.playbackSource)
+        } else if (!showOnlineListenersFeature) {
+            showListenersRadar = false
+            viewModel.loadSongListeners(0L, playerState.playbackSource)
+        }
+    }
 
     val animatedBackdrop by animateColorAsState(
         targetValue = palette.deepBackdrop,
@@ -413,7 +437,39 @@ fun FullPlayerScreen(
                                         .clip(RoundedCornerShape(28.dp))
                                         .background(Color.White.copy(alpha = 0.08f))
                                 )
-                                Spacer(Modifier.height(22.dp))
+                                Spacer(Modifier.height(14.dp))
+                                // 歌曲正在听人数徽章（在线曲库歌曲展示，云盘与本地下载不显示；点击查看同听雷达）
+                                if (showOnlineListenersFeature && songListeners != null && songListeners!!.trackId == track.id) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color.White.copy(alpha = 0.12f))
+                                                .clickable { showListenersRadar = true }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF4ADE80))
+                                            )
+                                            Text(
+                                                text = "${songListeners!!.countDisplay}人",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = Color.White.copy(alpha = 0.90f)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                } else {
+                                    Spacer(Modifier.height(8.dp))
+                                }
                                 Text(
                                     text = track.name,
                                     style = MaterialTheme.typography.headlineSmall,
@@ -874,6 +930,26 @@ fun FullPlayerScreen(
                     onClick = { showCommentsSheet = false }
                 )
         )
+    }
+
+    // 同听雷达浮层（点击「● XX人」展开，同心圆雷达展示正在听的用户，点击头像直达对方主页）
+    AnimatedVisibility(
+        visible = showListenersRadar && showOnlineListenersFeature && track != null,
+        enter = fadeIn(tween(220)),
+        exit = fadeOut(tween(180)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (track != null) {
+            SongListenersRadarOverlay(
+                track = track,
+                info = songListeners,
+                isLoading = isLoadingListeners,
+                myAvatarUrl = currentUserAvatarUrl,
+                deepBackdrop = animatedBackdrop,
+                onClose = { showListenersRadar = false },
+                onOpenUser = { uid -> onOpenUserProfileFromComments(uid) }
+            )
+        }
     }
 
     AnimatedVisibility(
@@ -1566,6 +1642,234 @@ private val CANTONESE_CHAR_REGEX = Regex("[嘅喺唔咗啲佢嘢咁係冇嚟睇�
 private val JYUTPING_TONE_REGEX = Regex("\\b[a-zA-Z]+[1-6]\\b")
 
 /** 判断歌词是否为日语或粤语（仅日语/粤语且带注音时展示「音」按钮） */
+/** 同听雷达全屏浮层：展示「XX人在听」及同心圆环绕听众头像，点击任意头像直达对方主页 */
+@Composable
+private fun SongListenersRadarOverlay(
+    track: Track,
+    info: SongListenersInfo?,
+    isLoading: Boolean,
+    myAvatarUrl: String?,
+    deepBackdrop: Color,
+    onClose: () -> Unit,
+    onOpenUser: (Long) -> Unit
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val users = info?.users.orEmpty()
+    // 预设两组同心圆轨道上的极坐标（半径比例, 角度），避免头像互相重叠
+    val orbitSlots = remember {
+        listOf(
+            0.29f to -115.0,
+            0.31f to -28.0,
+            0.30f to 145.0,
+            0.32f to 78.0,
+            0.44f to -65.0,
+            0.45f to -158.0,
+            0.44f to 22.0,
+            0.46f to 118.0,
+            0.46f to -12.0
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(deepBackdrop)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 顶部返回栏
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "关闭在听雷达",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            // 居中标题与歌曲名
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "${info?.countDisplay ?: "--"}人在听",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${track.name} - ${track.artistText}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // 同心圆听众雷达主视觉区
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val minSide = minOf(maxWidth, maxHeight)
+                val centerX = maxWidth / 2
+                val centerY = maxHeight / 2
+
+                // 同心圆环背景
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val baseR = minOf(size.width, size.height)
+                    listOf(0.18f, 0.31f, 0.45f).forEachIndexed { idx, factor ->
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.09f - idx * 0.02f),
+                            radius = baseR * factor,
+                            center = androidx.compose.ui.geometry.Offset(cx, cy),
+                            style = Stroke(width = 1.2.dp.toPx())
+                        )
+                    }
+                }
+
+                // 中心当前用户头像
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(CircleShape)
+                            .background(primaryColor.copy(alpha = 0.25f))
+                            .padding(3.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!myAvatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = myAvatarUrl,
+                                contentDescription = "我",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = "我",
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "你正在听",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
+                }
+
+                // 环绕真实听众头像节点
+                if (isLoading && users.isEmpty()) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = primaryColor,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 24.dp)
+                            .size(28.dp)
+                    )
+                } else {
+                    val radarUsers = users.take(orbitSlots.size)
+                    radarUsers.forEachIndexed { idx, user ->
+                        val (radiusFactor, angleDeg) = orbitSlots[idx]
+                        val rad = Math.toRadians(angleDeg)
+                        val r = minSide * radiusFactor
+                        val dx = r * kotlin.math.cos(rad).toFloat()
+                        val dy = r * kotlin.math.sin(rad).toFloat()
+                        val avatarSize = if (idx < 4) 54.dp else 46.dp
+                        val nodeWidth = 104.dp
+                        val nodeHeight = 84.dp
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset(
+                                    x = (centerX + dx - nodeWidth / 2).coerceIn(4.dp, maxWidth - nodeWidth - 4.dp),
+                                    y = (centerY + dy - nodeHeight / 2).coerceIn(4.dp, maxHeight - nodeHeight - 4.dp)
+                                )
+                                .width(nodeWidth)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenUser(user.userId) }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            AsyncImage(
+                                model = user.avatarUrl,
+                                contentDescription = user.nickname,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(avatarSize)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = user.nickname,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.92f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                            if (user.reason.isNotBlank()) {
+                                Text(
+                                    text = user.reason,
+                                    fontSize = 10.sp,
+                                    color = Color.White.copy(alpha = 0.56f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = if (users.isNotEmpty()) "点击任意听众头像即可访问 TA 的主页" else "暂时没有公开的同听用户",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.55f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 22.dp)
+            )
+        }
+    }
+}
+
 private fun isJapaneseOrCantoneseLyrics(doc: LyricDocument?): Boolean {
     if (doc == null || !doc.hasRomanization) return false
     val sampleLines = doc.lines.take(45)

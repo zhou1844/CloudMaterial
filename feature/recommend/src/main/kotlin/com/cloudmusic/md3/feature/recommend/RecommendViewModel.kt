@@ -721,13 +721,25 @@ class PlaylistDetailViewModel @Inject constructor(
     }
 
     fun playFilteredTrack(track: Track) {
-        val fullList = _uiState.value.detail?.tracks.orEmpty()
+        val state = _uiState.value
+        val fullList = state.detail?.tracks.orEmpty()
         val idx = fullList.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        playerController.playTracks(fullList, idx)
+        val source = if (state.isCloudDisk) {
+            com.cloudmusic.md3.core.model.PlaybackSource.CLOUD_DISK
+        } else {
+            com.cloudmusic.md3.core.model.PlaybackSource.ONLINE
+        }
+        playerController.playTracks(fullList, idx, source = source)
     }
 
     fun playAll() {
-        val fullList = _uiState.value.detail?.tracks.orEmpty()
-        if (fullList.isNotEmpty()) playerController.playTracks(fullList, 0)
+        val state = _uiState.value
+        val fullList = state.detail?.tracks.orEmpty()
+        val source = if (state.isCloudDisk) {
+            com.cloudmusic.md3.core.model.PlaybackSource.CLOUD_DISK
+        } else {
+            com.cloudmusic.md3.core.model.PlaybackSource.ONLINE
+        }
+        if (fullList.isNotEmpty()) playerController.playTracks(fullList, 0, source = source)
     }
 }

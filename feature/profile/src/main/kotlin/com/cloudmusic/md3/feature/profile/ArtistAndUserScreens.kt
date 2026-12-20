@@ -541,7 +541,10 @@ fun UserDetailScreen(
     LaunchedEffect(userId) { viewModel.load(userId) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 160.dp)
     ) {
         item {

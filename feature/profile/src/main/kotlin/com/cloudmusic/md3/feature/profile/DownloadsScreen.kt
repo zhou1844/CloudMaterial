@@ -67,6 +67,7 @@ import com.cloudmusic.md3.core.designsystem.components.TrackCoverOriginRegistry
 import com.cloudmusic.md3.core.download.MediaDownloadManager
 import com.cloudmusic.md3.core.model.AlbumRef
 import com.cloudmusic.md3.core.model.ArtistRef
+import com.cloudmusic.md3.core.model.PlaybackSource
 import com.cloudmusic.md3.core.model.Track
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -89,7 +90,7 @@ class DownloadsViewModel @Inject constructor(
     fun playAll(startIndex: Int = 0) {
         val tracks = downloads.value.map { it.toOfflineTrack() }
         if (tracks.isNotEmpty()) {
-            playerController.playTracks(tracks, startIndex)
+            playerController.playTracks(tracks, startIndex, source = PlaybackSource.LOCAL_DOWNLOAD)
         }
     }
 

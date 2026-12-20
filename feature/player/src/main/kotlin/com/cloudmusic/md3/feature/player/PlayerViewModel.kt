@@ -180,6 +180,41 @@ class PlayerViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val currentUserAvatarUrl: StateFlow<String?> = currentProfile
+        .map { it?.avatarUrl }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _songListeners = MutableStateFlow<com.cloudmusic.md3.core.model.SongListenersInfo?>(null)
+    val songListeners: StateFlow<com.cloudmusic.md3.core.model.SongListenersInfo?> = _songListeners.asStateFlow()
+
+    private val _isLoadingListeners = MutableStateFlow(false)
+    val isLoadingListeners: StateFlow<Boolean> = _isLoadingListeners.asStateFlow()
+
+    private var listenersJob: kotlinx.coroutines.Job? = null
+
+    /** 加载当前歌曲正在听人数与听众列表（云盘与本地下载曲目不触发） */
+    fun loadSongListeners(trackId: Long, source: com.cloudmusic.md3.core.model.PlaybackSource) {
+        if (source != com.cloudmusic.md3.core.model.PlaybackSource.ONLINE || trackId <= 0L) {
+            listenersJob?.cancel()
+            _songListeners.value = null
+            _isLoadingListeners.value = false
+            return
+        }
+        if (_songListeners.value?.trackId == trackId) return
+        listenersJob?.cancel()
+        _songListeners.value = null
+        listenersJob = viewModelScope.launch {
+            _isLoadingListeners.value = true
+            val info = runCatching { ncmClient.song.fetchSongListeners(trackId) }.getOrNull()
+            if (playerState.value.currentTrack?.id == trackId &&
+                playerState.value.playbackSource == com.cloudmusic.md3.core.model.PlaybackSource.ONLINE
+            ) {
+                _songListeners.value = info
+            }
+            _isLoadingListeners.value = false
+        }
+    }
+
     private val _commentState = MutableStateFlow(CommentSheetState())
     val commentState: StateFlow<CommentSheetState> = _commentState.asStateFlow()
 

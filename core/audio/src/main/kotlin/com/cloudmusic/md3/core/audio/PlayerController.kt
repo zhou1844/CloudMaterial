@@ -27,6 +27,7 @@ import com.cloudmusic.md3.core.model.AudioQuality
 import com.cloudmusic.md3.core.model.EqPreset
 import com.cloudmusic.md3.core.model.LyricDocument
 import com.cloudmusic.md3.core.model.PlayMode
+import com.cloudmusic.md3.core.model.PlaybackSource
 import com.cloudmusic.md3.core.model.PlaybackUrl
 import com.cloudmusic.md3.core.model.PlayerState
 import com.cloudmusic.md3.core.model.Track
@@ -306,12 +307,16 @@ class PlayerController @Inject constructor(
     /** 非一起听状态下，外部点击歌曲开始播放后回调（用于按设置自动平滑展开全屏播放页） */
     var onExternalPlayStarted: (() -> Unit)? = null
 
-    fun playTracks(tracks: List<Track>, startIndex: Int = 0) {
+    fun playTracks(
+        tracks: List<Track>,
+        startIndex: Int = 0,
+        source: PlaybackSource = PlaybackSource.ONLINE
+    ) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         val target = tracks[safeIndex]
         if (onExternalPlayIntercept?.invoke(target) == true) return
-        playTracksDirect(tracks, safeIndex, startPositionMs = 0L, autoPlay = true)
+        playTracksDirect(tracks, safeIndex, startPositionMs = 0L, autoPlay = true, source = source)
         onExternalPlayStarted?.invoke()
     }
 
@@ -320,7 +325,8 @@ class PlayerController @Inject constructor(
         tracks: List<Track>,
         startIndex: Int = 0,
         startPositionMs: Long = 0L,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        source: PlaybackSource = PlaybackSource.ONLINE
     ) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
@@ -329,7 +335,7 @@ class PlayerController @Inject constructor(
 
         // 再次点击当前曲目不从头重播
         if (existing.currentTrack?.id == target.id && startPositionMs == 0L && autoPlay) {
-            _playerState.update { it.copy(queue = tracks, currentIndex = safeIndex) }
+            _playerState.update { it.copy(queue = tracks, currentIndex = safeIndex, playbackSource = source) }
             if (!exoPlayer.isPlaying) {
                 if (exoPlayer.playbackState == Player.STATE_IDLE) {
                     loadAndPlay(target, startPositionMs = existing.positionMs, autoPlay = true)
@@ -348,6 +354,7 @@ class PlayerController @Inject constructor(
                 positionMs = startPositionMs,
                 durationMs = target.durationMs,
                 chorusSegments = emptyList(),
+                playbackSource = source,
                 errorMessage = null
             )
         }
