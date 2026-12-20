@@ -47,6 +47,7 @@ data class ReceivedCommentMessage(
     val content: String,
     val beRepliedContent: String = "",
     val resourceName: String = "",
+    val songId: Long = 0L,
     val timeMs: Long = 0L,
     val isVip: Boolean = false,
     val vipLevel: Int = 0
@@ -61,6 +62,8 @@ data class ReceivedNoticeMessage(
     val avatarUrl: String,
     val actionText: String,
     val detailText: String = "",
+    val songId: Long = 0L,
+    val songName: String = "",
     val timeMs: Long = 0L,
     val isLikeNotice: Boolean = false
 )

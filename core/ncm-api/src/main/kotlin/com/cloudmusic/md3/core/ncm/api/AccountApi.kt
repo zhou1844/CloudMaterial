@@ -863,9 +863,11 @@ class AccountApi(private val client: NcmHttpClient) {
             val vipRights = user?.obj("vipRights")
             val vipLevel = vipRights?.int("redVipLevel") ?: user?.int("redVipLevel") ?: 0
             val isVip = (user?.int("vipType") ?: 0) > 0 || vipLevel > 0
+            val resourceJsonStr = obj.str("resourceJson")
             val resourceName = obj.str("resourceName").orEmpty().ifBlank {
-                parseResourceNameFromJson(obj.str("resourceJson"))
+                parseResourceNameFromJson(resourceJsonStr)
             }
+            val songId = extractSongIdFromCommentMessage(obj, resourceJsonStr)
             ReceivedCommentMessage(
                 id = obj.long("commetId") ?: obj.long("commentId") ?: obj.long("time") ?: 0L,
                 userId = uid,
@@ -874,6 +876,7 @@ class AccountApi(private val client: NcmHttpClient) {
                 content = obj.str("content").orEmpty(),
                 beRepliedContent = obj.str("beRepliedContent").orEmpty(),
                 resourceName = resourceName,
+                songId = songId,
                 timeMs = obj.long("time") ?: 0L,
                 isVip = isVip,
                 vipLevel = vipLevel
@@ -922,6 +925,15 @@ class AccountApi(private val client: NcmHttpClient) {
                     false
                 )
             }
+            val noticeSongId = extractSongIdFromThreadId(commentObj?.str("threadId"))
+                .takeIf { it > 0L }
+                ?: extractSongIdFromThreadId(noticeObj?.str("threadId"))
+                .takeIf { it > 0L }
+                ?: noticeObj?.obj("track")?.long("id")
+                ?: 0L
+            val noticeSongName = commentObj?.str("resourceName").orEmpty().ifBlank {
+                noticeObj?.obj("track")?.str("name").orEmpty()
+            }
             ReceivedNoticeMessage(
                 id = obj.long("id") ?: obj.long("time") ?: 0L,
                 userId = uid,
@@ -929,10 +941,36 @@ class AccountApi(private val client: NcmHttpClient) {
                 avatarUrl = avatarUrl,
                 actionText = actionText,
                 detailText = detailText,
+                songId = noticeSongId,
+                songName = noticeSongName,
                 timeMs = obj.long("time") ?: 0L,
                 isLikeNotice = isLike
             )
         }
+    }
+
+    private fun extractSongIdFromThreadId(threadId: String?): Long {
+        if (threadId.isNullOrBlank()) return 0L
+        val match = Regex("R_SO_4_(\\d+)").find(threadId) ?: return 0L
+        return match.groupValues.getOrNull(1)?.toLongOrNull() ?: 0L
+    }
+
+    private fun extractSongIdFromCommentMessage(obj: JsonObject, resourceJsonStr: String?): Long {
+        val fromThread = extractSongIdFromThreadId(obj.str("threadId"))
+        if (fromThread > 0L) return fromThread
+        val resType = obj.int("resourceType") ?: -1
+        if (!resourceJsonStr.isNullOrBlank()) {
+            val resObj = runCatching { msgJson.parseToJsonElement(resourceJsonStr).jsonObject }.getOrNull()
+            if (resObj != null) {
+                val nestedSongId = resObj.obj("song")?.long("id") ?: 0L
+                if (nestedSongId > 0L) return nestedSongId
+                if (resType == 4 || resType == -1) {
+                    val directId = resObj.long("id") ?: 0L
+                    if (directId > 0L) return directId
+                }
+            }
+        }
+        return if (resType == 4) obj.long("resourceId") ?: 0L else 0L
     }
 
     private fun extractPrivateMsgText(raw: String): String {

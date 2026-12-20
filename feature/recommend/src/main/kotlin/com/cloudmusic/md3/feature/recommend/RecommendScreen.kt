@@ -735,27 +735,53 @@ fun PlaylistDetailScreen(
                             ) {
                                 Button(
                                     onClick = { viewModel.playAll() },
-                                    shape = RoundedCornerShape(999.dp)
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(40.dp)
                                 ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                     Spacer(Modifier.width(4.dp))
-                                    Text("播放全部")
+                                    Text("播放全部", maxLines = 1, softWrap = false)
                                 }
                                 if (!state.isOwnerPlaylist && !state.isCloudDisk && playlistId > 0L) {
                                     val subscribed = detail.summary.isSubscribed
-                                    androidx.compose.material3.FilledTonalButton(
-                                        onClick = { viewModel.toggleSubscribePlaylist() },
-                                        enabled = !state.isSubscribing,
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (subscribed) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = if (subscribed) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(if (subscribed) "已收藏" else "收藏")
+                                    if (subscribed) {
+                                        androidx.compose.material3.FilledTonalButton(
+                                            onClick = { viewModel.toggleSubscribePlaylist() },
+                                            enabled = !state.isSubscribing,
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Favorite,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("已收藏", maxLines = 1, softWrap = false)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { viewModel.toggleSubscribePlaylist() },
+                                            enabled = !state.isSubscribing,
+                                            shape = RoundedCornerShape(999.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FavoriteBorder,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("收藏", maxLines = 1, softWrap = false)
+                                        }
                                     }
                                 }
                             }

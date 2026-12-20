@@ -110,7 +110,9 @@ fun CloudMusicAppRoot(
     val showBottomBar = currentTab != null
     val showMiniPlayer = currentRoute != TopLevelDestination.ROAM.route &&
         currentRoute != ROUTE_DEVTOOLS &&
-        currentRoute != ROUTE_SETTINGS
+        currentRoute != ROUTE_SETTINGS &&
+        currentRoute != ROUTE_ACCOUNT_MANAGER &&
+        currentRoute != ROUTE_MESSAGES
     val motion = LocalMotionConfig.current
 
     var showFullPlayer by remember { mutableStateOf(false) }

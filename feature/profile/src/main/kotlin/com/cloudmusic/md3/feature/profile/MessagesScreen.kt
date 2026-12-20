@@ -1,14 +1,17 @@
 package com.cloudmusic.md3.feature.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,11 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Comment
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -40,6 +46,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +58,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +77,8 @@ import com.cloudmusic.md3.core.designsystem.components.DynamicPillType
 import com.cloudmusic.md3.core.designsystem.components.VipBadgePill
 import com.cloudmusic.md3.core.designsystem.components.sizedNcmImageUrl
 import com.cloudmusic.md3.core.logger.CloudLogger
+import com.cloudmusic.md3.core.model.CommentItem
+import com.cloudmusic.md3.core.model.CommentSortType
 import com.cloudmusic.md3.core.model.MessageUnreadCount
 import com.cloudmusic.md3.core.model.PrivateChatMessage
 import com.cloudmusic.md3.core.model.PrivateConversation
@@ -84,6 +97,23 @@ import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
+/** 独立歌曲评论区状态（不切歌、不影响当前播放） */
+data class StandaloneCommentState(
+    val songId: Long = 0L,
+    val songName: String = "",
+    val sortType: CommentSortType = CommentSortType.HOT,
+    val totalCount: Int = 0,
+    val comments: List<CommentItem> = emptyList(),
+    val hasMore: Boolean = false,
+    val nextPageNo: Int = 1,
+    val cursor: String? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val expandedReplies: Map<Long, List<CommentItem>> = emptyMap(),
+    val loadingFloorIds: Set<Long> = emptySet()
+)
+
 data class MessagesUiState(
     val isLoading: Boolean = false,
     val unreadCount: MessageUnreadCount = MessageUnreadCount(),
@@ -94,6 +124,7 @@ data class MessagesUiState(
     val chatMessages: List<PrivateChatMessage> = emptyList(),
     val isLoadingChat: Boolean = false,
     val isSendingChat: Boolean = false,
+    val standaloneComment: StandaloneCommentState? = null,
     val errorMessage: String? = null
 )
 
@@ -146,13 +177,44 @@ class MessagesViewModel @Inject constructor(
         }
     }
 
+    /** 点进私信会话后立刻清除该会话与顶部的未读红点 */
     fun openChat(peer: PrivateConversation) {
-        _uiState.update { it.copy(activeChatPeer = peer, chatMessages = emptyList(), isLoadingChat = true) }
+        val clearedDelta = peer.newMsgCount.coerceAtLeast(0)
+        _uiState.update { cur ->
+            val updatedConvs = cur.conversations.map { conv ->
+                if (conv.userId == peer.userId) conv.copy(newMsgCount = 0) else conv
+            }
+            val nextPrivateUnread = (cur.unreadCount.privateMsgCount - clearedDelta).coerceAtLeast(0)
+            cur.copy(
+                conversations = updatedConvs,
+                unreadCount = cur.unreadCount.copy(privateMsgCount = nextPrivateUnread),
+                activeChatPeer = peer.copy(newMsgCount = 0),
+                chatMessages = emptyList(),
+                isLoadingChat = true
+            )
+        }
         loadChatHistory(peer.userId)
     }
 
     fun closeChat() {
         _uiState.update { it.copy(activeChatPeer = null, chatMessages = emptyList(), isLoadingChat = false) }
+        // 静默同步服务端最新未读数，确保红点状态一致
+        viewModelScope.launch {
+            val unread = runCatching { ncmClient.account.fetchUnreadMessageCount() }.getOrNull()
+            if (unread != null) {
+                _uiState.update { it.copy(unreadCount = unread) }
+            }
+        }
+    }
+
+    fun markTabRead(tabIndex: Int) {
+        _uiState.update { cur ->
+            when (tabIndex) {
+                1 -> cur.copy(unreadCount = cur.unreadCount.copy(commentCount = 0))
+                2 -> cur.copy(unreadCount = cur.unreadCount.copy(noticeCount = 0))
+                else -> cur
+            }
+        }
     }
 
     private fun loadChatHistory(peerUid: Long) {
@@ -202,6 +264,210 @@ class MessagesViewModel @Inject constructor(
             }
         }
     }
+
+    // ==================== 独立歌曲评论区（不播放/不切歌） ====================
+
+    fun openStandaloneSongComments(songId: Long, songName: String) {
+        if (songId <= 0L) {
+            DynamicIslandNotifier.post("暂不支持跳转该类型评论", type = DynamicPillType.ERROR, durationMs = 2000L)
+            return
+        }
+        val title = songName.ifBlank { "歌曲评论区" }
+        _uiState.update {
+            it.copy(
+                standaloneComment = StandaloneCommentState(
+                    songId = songId,
+                    songName = title,
+                    sortType = CommentSortType.HOT,
+                    isLoading = true
+                )
+            )
+        }
+        fetchStandaloneComments(songId, CommentSortType.HOT, reset = true)
+    }
+
+    fun closeStandaloneSongComments() {
+        _uiState.update { it.copy(standaloneComment = null) }
+    }
+
+    fun switchStandaloneSort(sortType: CommentSortType) {
+        val cur = _uiState.value.standaloneComment ?: return
+        if (cur.sortType == sortType) return
+        _uiState.update {
+            it.copy(
+                standaloneComment = cur.copy(
+                    sortType = sortType,
+                    comments = emptyList(),
+                    isLoading = true,
+                    nextPageNo = 1,
+                    cursor = null
+                )
+            )
+        }
+        fetchStandaloneComments(cur.songId, sortType, reset = true)
+    }
+
+    fun loadMoreStandaloneComments() {
+        val cur = _uiState.value.standaloneComment ?: return
+        if (cur.isLoading || cur.isLoadingMore || !cur.hasMore) return
+        fetchStandaloneComments(cur.songId, cur.sortType, reset = false)
+    }
+
+    private fun fetchStandaloneComments(songId: Long, sortType: CommentSortType, reset: Boolean) {
+        viewModelScope.launch {
+            val snapshot = _uiState.value.standaloneComment ?: return@launch
+            val pageNo = if (reset) 1 else snapshot.nextPageNo
+            val cursor = if (reset) null else snapshot.cursor
+            if (!reset) {
+                _uiState.update { it.copy(standaloneComment = it.standaloneComment?.copy(isLoadingMore = true)) }
+            }
+            runCatching {
+                ncmClient.comment.fetchSongComments(
+                    trackId = songId,
+                    sortType = sortType,
+                    pageNo = pageNo,
+                    pageSize = 20,
+                    cursor = cursor
+                )
+            }.onSuccess { page ->
+                _uiState.update { state ->
+                    val c = state.standaloneComment ?: return@update state
+                    if (c.songId != songId || c.sortType != sortType) return@update state
+                    val merged = if (reset) {
+                        page.comments
+                    } else {
+                        val seen = c.comments.map { it.commentId }.toHashSet()
+                        c.comments + page.comments.filter { seen.add(it.commentId) }
+                    }
+                    state.copy(
+                        standaloneComment = c.copy(
+                            totalCount = page.totalCount.coerceAtLeast(merged.size),
+                            comments = merged,
+                            hasMore = page.hasMore && page.comments.isNotEmpty(),
+                            nextPageNo = pageNo + 1,
+                            cursor = page.cursor,
+                            isLoading = false,
+                            isLoadingMore = false
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                log.w("Fetch standalone comments failed: ${err.message}")
+                _uiState.update { state ->
+                    state.copy(
+                        standaloneComment = state.standaloneComment?.copy(
+                            isLoading = false,
+                            isLoadingMore = false
+                        )
+                    )
+                }
+                DynamicIslandNotifier.post("加载评论失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    fun toggleStandaloneCommentLike(comment: CommentItem) {
+        val cur = _uiState.value.standaloneComment ?: return
+        val nextLiked = !comment.liked
+        val nextCount = (comment.likedCount + if (nextLiked) 1 else -1).coerceAtLeast(0)
+        _uiState.update { state ->
+            val sc = state.standaloneComment ?: return@update state
+            state.copy(
+                standaloneComment = sc.copy(
+                    comments = sc.comments.map {
+                        if (it.commentId == comment.commentId) it.copy(liked = nextLiked, likedCount = nextCount) else it
+                    },
+                    expandedReplies = sc.expandedReplies.mapValues { (_, list) ->
+                        list.map {
+                            if (it.commentId == comment.commentId) it.copy(liked = nextLiked, likedCount = nextCount) else it
+                        }
+                    }
+                )
+            )
+        }
+        viewModelScope.launch {
+            runCatching {
+                ncmClient.comment.setCommentLiked(cur.songId, comment.commentId, nextLiked)
+            }.onFailure { err ->
+                DynamicIslandNotifier.post("点赞操作失败", err.message ?: "请重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    fun toggleExpandStandaloneFloor(parentCommentId: Long) {
+        val cur = _uiState.value.standaloneComment ?: return
+        if (cur.expandedReplies.containsKey(parentCommentId)) {
+            _uiState.update { state ->
+                val sc = state.standaloneComment ?: return@update state
+                state.copy(standaloneComment = sc.copy(expandedReplies = sc.expandedReplies - parentCommentId))
+            }
+            return
+        }
+        if (parentCommentId in cur.loadingFloorIds) return
+        _uiState.update { state ->
+            val sc = state.standaloneComment ?: return@update state
+            state.copy(standaloneComment = sc.copy(loadingFloorIds = sc.loadingFloorIds + parentCommentId))
+        }
+        viewModelScope.launch {
+            runCatching {
+                ncmClient.comment.fetchCommentFloor(cur.songId, parentCommentId)
+            }.onSuccess { page ->
+                _uiState.update { state ->
+                    val sc = state.standaloneComment ?: return@update state
+                    state.copy(
+                        standaloneComment = sc.copy(
+                            expandedReplies = sc.expandedReplies + (parentCommentId to page.replies),
+                            loadingFloorIds = sc.loadingFloorIds - parentCommentId
+                        )
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    val sc = state.standaloneComment ?: return@update state
+                    state.copy(standaloneComment = sc.copy(loadingFloorIds = sc.loadingFloorIds - parentCommentId))
+                }
+                DynamicIslandNotifier.post("加载回复失败", err.message ?: "请重试", DynamicPillType.ERROR)
+            }
+        }
+    }
+
+    fun submitStandaloneComment(rawText: String, replyTarget: CommentItem?) {
+        val text = rawText.trim()
+        val cur = _uiState.value.standaloneComment ?: return
+        if (text.isEmpty() || cur.isSubmitting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(standaloneComment = it.standaloneComment?.copy(isSubmitting = true)) }
+            runCatching {
+                if (replyTarget != null) {
+                    ncmClient.comment.replySongComment(cur.songId, replyTarget.commentId, text)
+                } else {
+                    ncmClient.comment.postSongComment(cur.songId, text)
+                }
+            }.onSuccess { created ->
+                _uiState.update { state ->
+                    val sc = state.standaloneComment ?: return@update state
+                    val nextList = if (replyTarget == null && created != null) {
+                        listOf(created) + sc.comments
+                    } else sc.comments
+                    state.copy(
+                        standaloneComment = sc.copy(
+                            isSubmitting = false,
+                            comments = nextList,
+                            totalCount = sc.totalCount + 1
+                        )
+                    )
+                }
+                DynamicIslandNotifier.post(
+                    title = if (replyTarget != null) "回复已发送" else "评论已发布",
+                    type = DynamicPillType.SUCCESS,
+                    durationMs = 1800L
+                )
+            }.onFailure { err ->
+                _uiState.update { it.copy(standaloneComment = it.standaloneComment?.copy(isSubmitting = false)) }
+                DynamicIslandNotifier.post("发送失败", err.message ?: "请稍后重试", DynamicPillType.ERROR)
+            }
+        }
+    }
 }
 
 @Composable
@@ -212,6 +478,22 @@ fun MessagesScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(0) } // 0=私信, 1=评论, 2=点赞与通知
+
+    val standalone = state.standaloneComment
+    if (standalone != null) {
+        BackHandler { viewModel.closeStandaloneSongComments() }
+        StandaloneSongCommentsView(
+            state = standalone,
+            onBack = { viewModel.closeStandaloneSongComments() },
+            onSwitchSort = { viewModel.switchStandaloneSort(it) },
+            onLoadMore = { viewModel.loadMoreStandaloneComments() },
+            onLike = { viewModel.toggleStandaloneCommentLike(it) },
+            onToggleFloor = { viewModel.toggleExpandStandaloneFloor(it) },
+            onSubmit = { text, target -> viewModel.submitStandaloneComment(text, target) },
+            onOpenUser = onOpenUserProfile
+        )
+        return
+    }
 
     val activePeer = state.activeChatPeer
     if (activePeer != null) {
@@ -255,7 +537,7 @@ fun MessagesScreen(
             }
         }
 
-        // Pure MD3 圆角胶囊三段切换
+        // Pure MD3 严格等高圆角胶囊三段切换
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -267,7 +549,8 @@ fun MessagesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 MessageSegmentTab(
                     label = "私信",
@@ -280,14 +563,20 @@ fun MessagesScreen(
                     label = "评论",
                     badgeCount = state.unreadCount.commentCount,
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        selectedTab = 1
+                        viewModel.markTabRead(1)
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 MessageSegmentTab(
                     label = "赞与通知",
                     badgeCount = state.unreadCount.noticeCount,
                     selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
+                    onClick = {
+                        selectedTab = 2
+                        viewModel.markTabRead(2)
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -310,14 +599,52 @@ fun MessagesScreen(
                 )
                 1 -> ReceivedCommentsList(
                     comments = state.comments,
-                    onOpenUser = onOpenUserProfile
+                    onOpenUser = onOpenUserProfile,
+                    onOpenSongComments = { songId, songName ->
+                        viewModel.openStandaloneSongComments(songId, songName)
+                    }
                 )
                 2 -> ReceivedNoticesList(
                     notices = state.notices,
-                    onOpenUser = onOpenUserProfile
+                    onOpenUser = onOpenUserProfile,
+                    onOpenSongComments = { songId, songName ->
+                        viewModel.openStandaloneSongComments(songId, songName)
+                    }
                 )
             }
         }
+    }
+}
+
+/** 严格遵循 MD3 Badge 规范：固定 18dp 高度，个位数正圆、多位数规整胶囊 */
+@Composable
+private fun Md3UnreadBadge(
+    count: Int,
+    inverted: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    if (count <= 0) return
+    val text = if (count > 99) "99+" else count.toString()
+    val container = if (inverted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.error
+    val content = if (inverted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onError
+    Box(
+        modifier = modifier
+            .height(18.dp)
+            .defaultMinSize(minWidth = 18.dp)
+            .clip(CircleShape)
+            .background(container)
+            .padding(horizontal = if (count < 10) 0.dp else 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = content,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -333,11 +660,12 @@ private fun MessageSegmentTab(
         shape = RoundedCornerShape(999.dp),
         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
         modifier = modifier
+            .height(40.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(vertical = 10.dp),
+            modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -345,23 +673,13 @@ private fun MessageSegmentTab(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
                 color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (badgeCount > 0) {
                 Spacer(Modifier.width(5.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (selected) MaterialTheme.colorScheme.onPrimary else Color(0xFFFF4D6D))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (selected) MaterialTheme.colorScheme.primary else Color.White
-                    )
-                }
+                Md3UnreadBadge(count = badgeCount, inverted = selected)
             }
         }
     }
@@ -443,19 +761,7 @@ private fun PrivateConversationsList(
                         )
                         if (conv.newMsgCount > 0) {
                             Spacer(Modifier.height(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0xFFFF4D6D))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = if (conv.newMsgCount > 99) "99+" else conv.newMsgCount.toString(),
-                                    fontSize = 10.sp,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Md3UnreadBadge(count = conv.newMsgCount)
                         }
                     }
                 }
@@ -467,7 +773,8 @@ private fun PrivateConversationsList(
 @Composable
 private fun ReceivedCommentsList(
     comments: List<ReceivedCommentMessage>,
-    onOpenUser: (Long) -> Unit
+    onOpenUser: (Long) -> Unit,
+    onOpenSongComments: (Long, String) -> Unit
 ) {
     if (comments.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -484,7 +791,14 @@ private fun ReceivedCommentsList(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .then(
+                        if (item.songId > 0L) {
+                            Modifier.clickable { onOpenSongComments(item.songId, item.resourceName) }
+                        } else Modifier
+                    )
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -523,7 +837,7 @@ private fun ReceivedCommentsList(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Rounded.Comment,
+                            imageVector = Icons.AutoMirrored.Rounded.Comment,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
                             modifier = Modifier.size(18.dp)
@@ -540,25 +854,47 @@ private fun ReceivedCommentsList(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .then(
+                                    if (item.songId > 0L) {
+                                        Modifier.clickable { onOpenSongComments(item.songId, item.resourceName) }
+                                    } else Modifier
+                                )
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                if (item.beRepliedContent.isNotBlank()) {
-                                    Text(
-                                        text = "我的评论：${item.beRepliedContent}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    if (item.beRepliedContent.isNotBlank()) {
+                                        Text(
+                                            text = "我的评论：${item.beRepliedContent}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (item.resourceName.isNotBlank()) {
+                                        Text(
+                                            text = "来源：${item.resourceName}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                if (item.resourceName.isNotBlank()) {
-                                    Text(
-                                        text = "来源：${item.resourceName}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                if (item.songId > 0L) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "直达评论区",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -573,7 +909,8 @@ private fun ReceivedCommentsList(
 @Composable
 private fun ReceivedNoticesList(
     notices: List<ReceivedNoticeMessage>,
-    onOpenUser: (Long) -> Unit
+    onOpenUser: (Long) -> Unit,
+    onOpenSongComments: (Long, String) -> Unit
 ) {
     if (notices.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -590,7 +927,14 @@ private fun ReceivedNoticesList(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .then(
+                        if (item.songId > 0L) {
+                            Modifier.clickable { onOpenSongComments(item.songId, item.songName) }
+                        } else Modifier
+                    )
             ) {
                 Row(
                     modifier = Modifier
@@ -627,18 +971,38 @@ private fun ReceivedNoticesList(
                             Text(
                                 text = item.actionText,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (item.isLikeNotice) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.primary
+                                color = if (item.isLikeNotice) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                             )
                         }
                         if (item.detailText.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = item.detailText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.detailText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (item.songId > 0L) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = "直达评论区",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -650,11 +1014,318 @@ private fun ReceivedNoticesList(
                     Icon(
                         imageVector = if (item.isLikeNotice) Icons.Rounded.ThumbUp else Icons.Rounded.Notifications,
                         contentDescription = null,
-                        tint = if (item.isLikeNotice) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.primary,
+                        tint = if (item.isLikeNotice) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .padding(start = 6.dp, top = 2.dp)
                             .size(18.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+/** 独立歌曲评论区（从消息中心直达，不播放、不切歌） */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StandaloneSongCommentsView(
+    state: StandaloneCommentState,
+    onBack: () -> Unit,
+    onSwitchSort: (CommentSortType) -> Unit,
+    onLoadMore: () -> Unit,
+    onLike: (CommentItem) -> Unit,
+    onToggleFloor: (Long) -> Unit,
+    onSubmit: (String, CommentItem?) -> Unit,
+    onOpenUser: (Long) -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+    var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回消息中心")
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.songName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "评论区 (${state.totalCount}) · 仅浏览不切歌",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            // 最热 / 最新 胶囊切换
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.padding(end = 8.dp)
+            ) {
+                Row(modifier = Modifier.padding(3.dp)) {
+                    listOf(CommentSortType.HOT to "最热", CommentSortType.LATEST to "最新").forEach { (type, label) ->
+                        val selected = state.sortType == type
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                .clickable { onSwitchSort(type) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (state.isLoading && state.comments.isEmpty()) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else if (state.comments.isEmpty()) {
+                Text(
+                    text = "暂无评论",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(state.comments, key = { it.commentId }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .combinedClickable(
+                                    onClick = { replyTarget = item },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        clipboard.setText(AnnotatedString(item.content))
+                                        DynamicIslandNotifier.post("已复制评论", type = DynamicPillType.SUCCESS, durationMs = 1600L)
+                                    }
+                                )
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AsyncImage(
+                                        model = sizedNcmImageUrl(item.author.avatarUrl, 120) ?: item.author.avatarUrl,
+                                        contentDescription = item.author.nickname,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { if (item.author.userId > 0L) onOpenUser(item.author.userId) }
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = item.author.nickname,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f, fill = false)
+                                                    .clickable { if (item.author.userId > 0L) onOpenUser(item.author.userId) }
+                                            )
+                                            if (item.author.isVip) VipBadgePill(vipLevel = item.author.vipLevel)
+                                        }
+                                        Text(
+                                            text = item.timeDisplay.ifBlank { formatMessageTime(item.timeMs) },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { onLike(item) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (item.likedCount > 0) item.likedCount.toString() else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (item.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = if (item.liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt,
+                                            contentDescription = "点赞",
+                                            tint = if (item.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = item.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (item.replyCount > 0) {
+                                    val expanded = state.expandedReplies[item.commentId]
+                                    val loadingFloor = item.commentId in state.loadingFloorIds
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = when {
+                                            loadingFloor -> "正在加载回复..."
+                                            expanded != null -> "收起回复"
+                                            else -> "展开 ${item.replyCount} 条回复 ›"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.clickable { onToggleFloor(item.commentId) }
+                                    )
+                                    if (!expanded.isNullOrEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            expanded.forEach { reply ->
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { replyTarget = reply }
+                                                ) {
+                                                    Text(
+                                                        text = reply.author.nickname,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                    Text(
+                                                        text = reply.content,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.hasMore) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (state.isLoadingMore) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                } else {
+                                    TextButton(onClick = onLoadMore) { Text("加载更多评论") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 底部 MD3 胶囊评论输入栏
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            replyTarget?.let { target ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "回复 @${target.author.nickname}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "取消回复",
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { replyTarget = null }
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = {
+                        Text(if (replyTarget != null) "回复 @${replyTarget!!.author.nickname}..." else "发表评论...")
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                FilledIconButton(
+                    onClick = {
+                        val content = draft
+                        val target = replyTarget
+                        draft = ""
+                        replyTarget = null
+                        onSubmit(content, target)
+                    },
+                    enabled = draft.isNotBlank() && !state.isSubmitting,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "发送评论")
                 }
             }
         }

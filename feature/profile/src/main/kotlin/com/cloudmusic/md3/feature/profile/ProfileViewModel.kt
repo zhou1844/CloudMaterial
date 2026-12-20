@@ -138,6 +138,18 @@ class ProfileViewModel @Inject constructor(
         }
     }
 
+    fun refreshUnreadMessages() {
+        viewModelScope.launch {
+            if (ncmClient.isLoggedIn) {
+                _unreadMessageCount.value = runCatching {
+                    ncmClient.account.fetchUnreadMessageCount()
+                }.getOrDefault(com.cloudmusic.md3.core.model.MessageUnreadCount())
+            } else {
+                _unreadMessageCount.value = com.cloudmusic.md3.core.model.MessageUnreadCount()
+            }
+        }
+    }
+
     fun refreshAccount() {
         viewModelScope.launch {
             _isRefreshing.value = true

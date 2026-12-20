@@ -123,6 +123,10 @@ fun ProfileScreen(
         if (uri != null) pendingCropAvatarUri = uri
     }
 
+    androidx.compose.runtime.LaunchedEffect(profile?.userId) {
+        viewModel.refreshUnreadMessages()
+    }
+
     // 顶部下拉刷新（不再在个人页放置手动刷新与调试按钮）
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -157,9 +161,9 @@ fun ProfileScreen(
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .size(8.dp)
+                                                .size(7.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFFFF4D6D))
+                                                .background(MaterialTheme.colorScheme.error)
                                         )
                                     }
                                 }
