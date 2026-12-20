@@ -104,8 +104,9 @@ import javax.inject.Inject
 
 private const val CURRENT_APP_VERSION = "0.3"
 private const val GITHUB_REPO_URL = "https://github.com/zhou1844/CloudMaterial"
+private const val GITHUB_LATEST_RELEASE_PAGE = "https://github.com/zhou1844/CloudMaterial/releases/latest"
 private const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/zhou1844/CloudMaterial/releases/latest"
-private const val GITHUB_ACCELERATE_PREFIX = "https://ghfast.top/"
+private const val GITHUB_ACCELERATE_PREFIX = "https://hk.gh-proxy.org/"
 
 data class AppUpdateInfo(
     val versionTag: String,
@@ -246,68 +247,151 @@ class SettingsViewModel @Inject constructor(
     }
 
     private fun fetchLatestReleaseInfo(): Result<AppUpdateInfo?> = runCatching {
-        val endpoints = listOf(
-            GITHUB_LATEST_RELEASE_API,
-            "${GITHUB_ACCELERATE_PREFIX}$GITHUB_LATEST_RELEASE_API"
+        // 方案 1（无 API 限流）：直接探测 GitHub /releases/latest 302 跳转获取最新 Tag，再从 expanded_assets 提取 APK 链接
+        val tagFromPage = resolveLatestTagViaRedirect()
+        if (!tagFromPage.isNullOrBlank()) {
+            val htmlUrl = "$GITHUB_REPO_URL/releases/tag/$tagFromPage"
+            val apkUrl = fetchApkUrlFromExpandedAssets(tagFromPage).orEmpty()
+            val accelerated = if (apkUrl.startsWith("https://")) "${GITHUB_ACCELERATE_PREFIX}$apkUrl" else apkUrl
+            val notes = fetchReleaseNotesOptional(tagFromPage)
+                ?: "已检测到最新版本 $tagFromPage，点击下方按钮可通过加速通道直接下载安装包。"
+            return@runCatching AppUpdateInfo(
+                versionTag = tagFromPage,
+                releaseNotes = notes,
+                apkDownloadUrl = apkUrl,
+                acceleratedDownloadUrl = accelerated,
+                htmlUrl = htmlUrl
+            )
+        }
+
+        // 方案 2（兜底）：请求 GitHub Releases JSON API
+        val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 7000
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "CloudMaterial/$CURRENT_APP_VERSION")
+        }
+        try {
+            val code = conn.responseCode
+            if (code == 404) return@runCatching null
+            if (code in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val obj = JSONObject(body)
+                val tag = obj.optString("tag_name").trim().ifBlank { obj.optString("name").trim() }
+                if (tag.isBlank()) return@runCatching null
+                val notes = obj.optString("body").trim().ifBlank { "包含性能优化与体验改进。" }
+                val htmlUrl = obj.optString("html_url").trim().ifBlank { "$GITHUB_REPO_URL/releases" }
+                val assets = obj.optJSONArray("assets")
+                var apkUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val dl = asset.optString("browser_download_url").trim()
+                        if (dl.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = dl
+                            break
+                        }
+                    }
+                }
+                val accelerated = if (apkUrl.startsWith("https://")) "${GITHUB_ACCELERATE_PREFIX}$apkUrl" else apkUrl
+                return@runCatching AppUpdateInfo(
+                    versionTag = tag,
+                    releaseNotes = notes,
+                    apkDownloadUrl = apkUrl,
+                    acceleratedDownloadUrl = accelerated,
+                    htmlUrl = htmlUrl
+                )
+            }
+            error("HTTP $code")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 通过 /releases/latest 重定向解析最新版本号（不受 api.github.com 60次/小时 IP 限流影响） */
+    private fun resolveLatestTagViaRedirect(): String? {
+        val candidates = listOf(
+            GITHUB_LATEST_RELEASE_PAGE,
+            "${GITHUB_ACCELERATE_PREFIX}$GITHUB_LATEST_RELEASE_PAGE"
         )
-        var lastError: Throwable? = null
-        for (endpoint in endpoints) {
-            try {
+        for (endpoint in candidates) {
+            val tag = runCatching {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) CloudMaterial/$CURRENT_APP_VERSION")
+                }
+                try {
+                    val code = conn.responseCode
+                    val location = conn.getHeaderField("Location").orEmpty()
+                    if (code in 300..399 && location.contains("/releases/tag/")) {
+                        location.substringAfter("/releases/tag/").substringBefore('?').substringBefore('#').trim()
+                    } else null
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            if (!tag.isNullOrBlank()) return tag
+        }
+        return null
+    }
+
+    /** 从 GitHub expanded_assets 片段提取最新 Release 的 APK 直链 */
+    private fun fetchApkUrlFromExpandedAssets(tag: String): String? {
+        val pageUrl = "$GITHUB_REPO_URL/releases/expanded_assets/$tag"
+        val candidates = listOf(pageUrl, "${GITHUB_ACCELERATE_PREFIX}$pageUrl")
+        val regex = Regex("""/zhou1844/CloudMaterial/releases/download/[^"'\s<>]+\.apk""", RegexOption.IGNORE_CASE)
+        for (endpoint in candidates) {
+            val path = runCatching {
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 7000
                     readTimeout = 7000
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "CloudMaterial/$CURRENT_APP_VERSION")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) CloudMaterial/$CURRENT_APP_VERSION")
                 }
-                val code = conn.responseCode
-                if (code == 404) {
+                try {
+                    if (conn.responseCode in 200..299) {
+                        val html = conn.inputStream.bufferedReader().use { it.readText() }
+                        regex.find(html)?.value
+                    } else null
+                } finally {
                     conn.disconnect()
-                    return@runCatching null
                 }
-                if (code in 200..299) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    conn.disconnect()
-                    val obj = JSONObject(body)
-                    val tag = obj.optString("tag_name").trim().ifBlank { obj.optString("name").trim() }
-                    if (tag.isBlank()) return@runCatching null
-                    val notes = obj.optString("body").trim().ifBlank { "包含性能优化与体验改进。" }
-                    val htmlUrl = obj.optString("html_url").trim().ifBlank { "$GITHUB_REPO_URL/releases" }
-                    val assets = obj.optJSONArray("assets")
-                    var apkUrl = ""
-                    if (assets != null) {
-                        for (i in 0 until assets.length()) {
-                            val asset = assets.optJSONObject(i) ?: continue
-                            val dl = asset.optString("browser_download_url").trim()
-                            if (dl.endsWith(".apk", ignoreCase = true)) {
-                                apkUrl = dl
-                                break
-                            }
-                        }
-                    }
-                    val accelerated = if (apkUrl.startsWith("https://")) {
-                        "${GITHUB_ACCELERATE_PREFIX}$apkUrl"
-                    } else apkUrl
-                    return@runCatching AppUpdateInfo(
-                        versionTag = tag,
-                        releaseNotes = notes,
-                        apkDownloadUrl = apkUrl,
-                        acceleratedDownloadUrl = accelerated,
-                        htmlUrl = htmlUrl
-                    )
-                }
-                conn.disconnect()
-            } catch (t: Throwable) {
-                lastError = t
-            }
+            }.getOrNull()
+            if (!path.isNullOrBlank()) return "https://github.com$path"
         }
-        if (lastError != null) throw lastError
-        null
+        return null
     }
 
+    /** 尝试补充 Release 更新日志（若触发 API 限流则静默忽略，不影响更新检测与下载） */
+    private fun fetchReleaseNotesOptional(tag: String): String? = runCatching {
+        val conn = (URL("https://api.github.com/repos/zhou1844/CloudMaterial/releases/tags/$tag").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 3500
+            readTimeout = 3500
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "CloudMaterial/$CURRENT_APP_VERSION")
+        }
+        try {
+            if (conn.responseCode in 200..299) {
+                JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    .optString("body")
+                    .trim()
+                    .takeIf { it.isNotBlank() }
+            } else null
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
     private fun isRemoteVersionNewer(remoteTag: String, currentVersion: String): Boolean {
-        val remoteParts = remoteTag.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
-        val localParts = currentVersion.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val numRegex = Regex("\\d+")
+        val remoteParts = numRegex.findAll(remoteTag).mapNotNull { it.value.toIntOrNull() }.toList()
+        val localParts = numRegex.findAll(currentVersion).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (remoteParts.isEmpty()) return false
         val maxLen = maxOf(remoteParts.size, localParts.size)
         for (i in 0 until maxLen) {
             val r = remoteParts.getOrElse(i) { 0 }
